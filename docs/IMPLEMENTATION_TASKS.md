@@ -139,7 +139,7 @@
 | `roll` | 沿去程曲线滚动位移（`scroll()` 驱动滚动 + 位移同步；到点前约 0.35s 停止滚动输入收尾）+ 直线归位；**Idle 原版滚轮触发的 roll 保持原地不位移** |
 | `yarn` | 当前移动范围内随机球点（前方扇区优先）→ 合成指针追逐（同旧项目限速/曲线）→ 靠近后 `grab` 抱球（`stretch` 叠加）保持 1.2–1.8s → `drop` 淡出 0.95s → 回程从回程池独立随机动画直线回停靠（详见 §3.7）；不设固定 10s 上限，用按理论时长计算的安全超时 |
 | `PounceWiggle` | Move 前置 0.68s 摇屁股蓄力 + 冲刺/奔跑去目标（Native 播完 `PounceWiggle` 自带 `startDash` 接奔跑；驱动保持目标点）→ 直线归位 |
-| `WallStretch` | **Busy 特殊 Move**：从停靠点沿曲线走到当前显示器最近的左/右物理屏幕边缘（贴边）→ 播放 4.6s `WallStretch` → 直线归位回停靠点 |
+| `WallStretch` | **Busy 特殊 Move**：从停靠点沿曲线走到当前显示器**随机选中的左或右**物理屏幕边缘（左/右等概率，不再按最近）→ 播放 4.6s `WallStretch` → 回程按随机回程动画直线归位 |
 
 > WallStretch 在 Native 中依赖 `wallStretchSide_` / `wallStretchSide` 方向与贴边对齐。若 `trigger(ClipId::WallStretch)` 无法指定左右/无法保证对齐，在 `cat_controller.h` 加一个最小公开入口（如 `triggerWallStretch(int side)`，设置 `wallStretchSide_` 后进入）并记入 seam 清单。
 
@@ -234,13 +234,15 @@
 | 大 | `0.70*M` | ≈ 728 DIP |
 | 全屏 | 不限半径；目标可落在整个工作区内（仍受猫锚点边界/任务栏避让夹紧） | 任意可达点 |
 
-**目标距离（统一规则，不按动作类型限制范围）**
+**所有 Move 共用的范围档位（不是每个动作单独一套范围）**
 
-- 所有 Move 动作（`walk / run / roll / yarn / PounceWiggle`）的目标距离统一在 **`[0.6R, R]`** 内随机；全屏档在工作区（扣除猫锚点边界）内随机取点，距停靠点至少约工作区对角线的 25%。
-- **不设单动作距离上限**：walk 可以走很远、roll 可以滚很远、yarn 可以把球放很远，耗时长可接受；每个动作仍走统一的随机洗牌袋（“move 动作随机”），不因距离/时长被剔除或改类型。
+- **忙碌移动范围是全局设置**：`小/中/大` = 任何 Move 动作目标距停靠点的最大半径 `R`；`全屏` = 范围直接是**当前显示器整个工作区**（目标在工作区内任意可达点随机，不套 `R` 公式）。
+- 之前设过的单动作距离上限（walk 420 / roll 720 / yarn 球距 640）**全部取消**：`walk / run / roll / yarn / PounceWiggle` 都能去当前档位允许的最远范围，耗时变长可接受；Move 动作仍由 16 项洗牌袋随机（“去程动作随机”）。
+- 小/中/大：目标在半径 `R` 内随机；实现里取 `[0.6R, R]` 只是为了不让每次目标都几乎在原地（距离下限可调，范围上限仍是 `R`）。
+- 全屏：目标在工作区（扣除猫锚点边界）内随机；**不设 `0.6R`、不设“至少 25% 对角线”之类的硬下限**（如要避免目标太近，可在实现里做轻微权重调整，不是范围规则）。
 - 方向沿用旧项目：Busy 参考方向 = 停靠点 → 工作区中心，±40° 扇区选目标，太近放宽 ±75°，再全向；曲线控制点夹在工作区内（工作区凸集，整条路径不出屏）。
-- `PounceWiggle` 目标需足够远（大于 Native 的近距离取消阈值 + 余量，避免摇完屁股不冲）；全屏按 R 规则取远点。
-- **`WallStretch` 例外**：不受 R 限制，始终去当前显示器最近的左/右外侧屏幕边缘（停靠已贴边则原地）；去程用当前档位的 run 速度公式（最低 205，cap 用当前档位 capRun），回程按随机回程动画池直线回停靠。
+- `PounceWiggle` 目标需足够远（大于 Native 的近距离取消阈值 + 余量，避免摇完屁股不冲）；全屏按整屏规则取点即可。
+- **`WallStretch` 例外**：不受 R 限制，**等概率随机选当前显示器左或右外侧屏幕边缘**（左右随机，不按“最近”；停靠已贴边时也照常随机，可能原地也可能横穿屏幕）；去程用当前档位 run 速度公式（最低 205，cap 用当前档位 capRun），回程按随机回程动画池直线回停靠。
 
 **速度上限（只是动画安全上限，不是距离/时长限制；距离变远只增加时长）**
 
@@ -251,18 +253,19 @@
 | `walk` | 110–140 恒定（cap 140，不随档位提高） | 保持走步步频，不走快；远距离走路耗时长可接受 |
 | `run` | `clamp(L/2, 205, capRun)`；capRun：小 230 / 中 230 / 大 320 / 全屏 440 | 下限 205 确保真正进入 Native Run 步态（runOn=185）；上限 440 留步频余量 |
 | `roll` | `clamp(L/2, 160, capRoll)`；capRoll：230 / 230 / 260 / 280 | 滚动速度不拉到失控；远距离滚动耗时长可接受 |
-| `yarn` | 同 run 公式/上下限（auto 档） | 追球阶段从鼻尖起步，球在目标点/按住时跟随指针；抱球 1.2–1.8s、淡出 0.95s 固定段 |
+| `yarn` | 同 run 公式/上下限（auto 档） | 去程追球阶段从鼻尖起步，球在目标点/按住时跟随指针；抱球 1.2–1.8s、淡出 0.95s 固定段 |
 | `PounceWiggle` | 蓄力 0.68s + 冲刺/奔跑按 run 公式（最低 230，capRun） | 摇完屁股后冲刺去目标 |
-| `WallStretch` | run 公式（最低 205，capRun） | 去最近边缘 + 4.6s 动作 + 回停靠 |
+| `WallStretch` | run 公式（最低 205，capRun） | 随机去左/右边缘 + 4.6s 动作 + 随机回程 |
 
 **回程规则：去程一个随机动画，回程再随机一个动画；回程只走直线**
 
-- **去程**：本回合随机抽到的 Move 动作（`walk / run / roll / yarn / PounceWiggle / WallStretch`）作为去程动画，走三点贝塞尔曲线到目标点（`WallStretch` 去最近边缘）。
-- **回程**：到达目标/动作完成后，**独立再随机抽一个回程动画**，从目标点沿直线回停靠点；不要求与去程同类型，不随机换回程类型以外的限制，不按距离强制改类型、不设距离分段。
-  - **回程动画池**（沿用旧项目 CC4W-34 的 `moveActionNames` 回程语义）：`walk / run / roll / yarn`（`yarn` 回程无球，按 auto 速度档直线跑/走）；每次开始回程时在这 4 项里均匀随机；
-  - `PounceWiggle`、`WallStretch` 是一次性/特殊去程动作，不作为回程动画；它们完成后回程也从上述 4 项随机池里抽（`PounceWiggle` 回程不再蓄力，直接按随机出的回程动画走直线；`WallStretch` 同理）。
+- **去程**：本回合随机抽到的 Move 动作（`walk / run / roll / yarn / PounceWiggle / WallStretch`）作为去程动画，走三点贝塞尔曲线到目标点（`WallStretch` 去随机左/右边缘）。
+- **回程**：到达目标/动作完成后，**独立再随机抽一个回程动画**，从目标点沿直线回停靠点；不要求与去程同类型，不按距离强制改类型、不设距离分段。
+  - **回程动画池 = `walk / run / roll`**（3 项均匀随机）；**去掉 `yarn` 回程**——没有球的 yarn 就只是普通的走/跑，和 walk/run 重复、没有存在意义，去程的追球/抱球/淡出已经完整结束。
+  - `PounceWiggle`、`WallStretch` 是一次性/特殊去程动作，**不作为回程动画**；它们完成后回程也从 `walk / run / roll` 里随机（直接按回程动作走直线，不再蓄力/扒墙）。
+  - （可选扩展，默认不做：如果以后想要“摇屁股扑回来”，可把 `PounceWiggle` 加进回程池；`WallStretch` 永远只做去程。）
   - 回程路径为直线（从目标/停稳点 → 停靠点，沿用 CC4W-34 鼻尖偏移补偿）；回程前先原地转向朝家再直线出发。
-  - 回程速度用随机出的那个回程动画自身公式/ cap，按回程直线长度 `Lret` 计算理论时长 `Tret = Lret/(0.783*Vret)`；`walk` 回程仍 ≤140、`run` 回程 205–capRun、`roll` 回程用 scroll 映射（160–capRoll）、`yarn` 回程按 auto 档。
+  - 回程速度用随机出的回程动作自身公式/cap，按回程直线长度 `Lret` 计算理论时长 `Tret = Lret/(0.783*Vret)`；`walk` 回程 ≤140、`run` 回程 205–capRun、`roll` 回程用 scroll 映射（160–capRoll）。
   - 到达判定 ≤2 DIP 或停稳 0.12s；超时/残余 >2 DIP 用重建控制器锚定回停靠点（无跳变）。
 
 **超时规则（因为去/回程时间可以很长，不设固定 15/20/14s 上限）**
@@ -281,10 +284,10 @@
 
 **自测/探针必须覆盖**
 
-- 四档范围 × 各 Move 类型：目标在工作区内、距离 `[0.6R,R]`（全屏≥25% 对角线）、无 per-kind 距离上限；
-- 去程=本回合抽到的 Move 动作（曲线）；回程独立随机自 `walk/run/roll/yarn` 回程池且路径为直线（yarn 无球）、速度按随机出的回程动作公式/cap；安全超时按理论时长计算；长距离 walk/roll 不触发超时；
+- 四档范围 × 各 Move 类型：小/中/大目标在半径 R 内（实现取 `[0.6R,R]`），全屏目标在工作区内任意可达点（无 25% 下限）、无 per-kind 距离上限；
+- 去程=本回合抽到的 Move 动作（曲线）；回程独立随机自 `walk/run/roll` 回程池（不再含 yarn）且路径为直线、速度按随机出的回程动作公式/cap；安全超时按理论时长计算；长距离 walk/roll 不触发超时；
 - 任意帧合成指针位移远小于 150、位置无瞬移；run 段确实处于 `run` 步态、没有 idle 滑步；roll 动作与位移同步收尾；
-- WallStretch 不受 R 限制且总能到达最近边缘；回程最终回到 home（误差 ≤2 DIP）；
+- WallStretch 不受 R 限制，随机左/右边缘都能到达且方向正确（不再取最近）；回程最终回到 home（误差 ≤2 DIP）；
 - 1080p/150% DPI 等至少两种 DPI 下边界夹紧正确；全屏档长距离往返不卡死（仅安全超时兜底）。
 
 ### 3.8 Idle 状态动作一览（停靠模式，空闲且无宿主动作）
@@ -500,8 +503,8 @@ dockY=...
 
 - **目标**：实现 `walk / run / roll / yarn / PounceWiggle / WallStretch` 的 Move 驱动与回停靠，并接入 Busy 池与点击随机；同时实现 §3.9 右键长按毛线球追逐（复用同一套 `YarnSession` / 毛线球窗口与追逐逻辑）。
 - **修改**：`src/dock/move_driver.h`（含 `YarnSession`：Busy 自动 yarn 与右键长按 yarn 共用）、`driver.h`、`behavior.h`、`src/cat_controller.h`（若需 WallStretch 方向入口）、`selftest.h`。
-- **规格**：§3.2 + §3.7（四档移动范围 `busyMoveRange` 的 R、统一目标距离 `[0.6R, R]` 无单动作上限、去程为本回合抽到的 Move 动作、回程独立随机自 walk/run/roll/yarn 回程池且仅直线、速度上限/步态安全、按理论时长计算的安全超时）+ §3.9（右键长按：0.25s 计时、按下点出球、660 DIP/s 限速代理追球、`grab` 抱球、松开 `drop` 物理/900ms 淡出、停在原地并更新停靠点、屏蔽与 Busy 等待、动画标定）；参考旧项目 `pet_behavior.h` 的 `moveActionNames / moveCruiseSpeedForLength / moveLegDuration / bezierProgressFactor / sleepSecondsFromUnit` 与 `app_behavior.cpp` 的 Beziers/`pickRoamTarget`/`pickYarnTarget`/`advanceHostLeg`/`updateDockAfterChase` 及 `app_input.cpp` 的 `handleGlobalRightDown/Up`、`app.cpp` 右键 0.25s 放球逻辑；在 Native 上用合成指针 + `cat_controller` 现有 follow/`scroll`/`grab/drop` 实现，不复制动画内核；每个 Busy Move 结束位置回到 `home`（必要时重建控制器复位），右键长按 yarn 结束则更新停靠点为当前猫位置；WallStretch：先走到最近左右屏边缘（贴边）→触发 4.6s → 直线走回；`PounceWiggle`：0.68s 蓄力+冲刺去目标→直线归位。`yarn` 复用现有 `YarnBall` + 毛线球窗口渲染（见 `main.cpp::renderFrame` 毛线球绘制逻辑，需让扩展驱动其显示/物理/淡出）。
-- **验收**：`--dock-self-test` 用模拟指针/状态验证 Move 状态机、曲线长度/速度、四档范围的 R 与统一目标距离 `[0.6R,R]`（无单动作距离上限、全屏目标在 work area 内）、去程=抽到的 Move 动作、回程独立随机自 walk/run/roll/yarn 且回程直线（yarn 回程无球）、速度 cap、按理论时长安全超时（长距离不误超时）、单帧位移有界（<150 且无瞬移）、run 段真实处于 `run` 步态、不滑步、归位误差、`wallStretch` 不受 R 限制且方向/结束正确、`PounceWiggle` 后接跑、`yarn` 不中断；**右键长按：<0.25s 短按→pawRight；≥0.25s 出球并追（球不吸向爪、proxy 到点+鼻尖≤34×scale+gait idle 才 grab）、移动中球跟随指针且夹在当前屏工作区、松开 drop 淡出 0.9s、猫停在当前位置并持久化新停靠点、Busy 等待按住流程结束**；多 DPI/显示器下边界夹紧；手动 `--dock-simulate-busy 1` 逐档验证 6 项画面自然且均回到停靠点；Busy 16 项完整洗牌循环运行 2–3 分钟无卡死；右键长按追球/抱球/松手/重启记忆手动验证。若实测 run 步态阈值/上限或 660 追球速度有偏差，调整并同步更新 §3.7/§3.9 文档。
+- **规格**：§3.2 + §3.7（四档移动范围 `busyMoveRange` 的 R、统一目标距离 `[0.6R, R]` 无单动作上限、去程为本回合抽到的 Move 动作、回程独立随机自 walk/run/roll 回程池且仅直线、速度上限/步态安全、按理论时长计算的安全超时）+ §3.9（右键长按：0.25s 计时、按下点出球、660 DIP/s 限速代理追球、`grab` 抱球、松开 `drop` 物理/900ms 淡出、停在原地并更新停靠点、屏蔽与 Busy 等待、动画标定）；参考旧项目 `pet_behavior.h` 的 `moveActionNames / moveCruiseSpeedForLength / moveLegDuration / bezierProgressFactor / sleepSecondsFromUnit` 与 `app_behavior.cpp` 的 Beziers/`pickRoamTarget`/`pickYarnTarget`/`advanceHostLeg`/`updateDockAfterChase` 及 `app_input.cpp` 的 `handleGlobalRightDown/Up`、`app.cpp` 右键 0.25s 放球逻辑；在 Native 上用合成指针 + `cat_controller` 现有 follow/`scroll`/`grab/drop` 实现，不复制动画内核；每个 Busy Move 结束位置回到 `home`（必要时重建控制器复位），右键长按 yarn 结束则更新停靠点为当前猫位置；WallStretch：先走到**随机左/右**屏边缘（贴边）→触发 4.6s → 随机回程动画直线走回；`PounceWiggle`：0.68s 蓄力+冲刺去目标→随机回程动画直线归位。`yarn` 复用现有 `YarnBall` + 毛线球窗口渲染（见 `main.cpp::renderFrame` 毛线球绘制逻辑，需让扩展驱动其显示/物理/淡出）。
+- **验收**：`--dock-self-test` 用模拟指针/状态验证 Move 状态机、曲线长度/速度、四档范围的 R 与统一目标距离 `[0.6R,R]`（无单动作距离上限、全屏目标在 work area 内）、去程=抽到的 Move 动作、回程独立随机自 walk/run/roll 且回程直线（不含 yarn）、速度 cap、按理论时长安全超时（长距离不误超时）、单帧位移有界（<150 且无瞬移）、run 段真实处于 `run` 步态、不滑步、归位误差、`wallStretch` 不受 R 限制且随机左/右边缘方向正确、`PounceWiggle` 后接跑、`yarn` 不中断；**右键长按：<0.25s 短按→pawRight；≥0.25s 出球并追（球不吸向爪、proxy 到点+鼻尖≤34×scale+gait idle 才 grab）、移动中球跟随指针且夹在当前屏工作区、松开 drop 淡出 0.9s、猫停在当前位置并持久化新停靠点、Busy 等待按住流程结束**；多 DPI/显示器下边界夹紧；手动 `--dock-simulate-busy 1` 逐档验证 6 项画面自然且均回到停靠点；Busy 16 项完整洗牌循环运行 2–3 分钟无卡死；右键长按追球/抱球/松手/重启记忆手动验证。若实测 run 步态阈值/上限或 660 追球速度有偏差，调整并同步更新 §3.7/§3.9 文档。
 
 ### H5 — 状态聚合、安装器与后台轮询
 
