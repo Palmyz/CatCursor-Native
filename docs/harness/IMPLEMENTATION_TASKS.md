@@ -106,7 +106,8 @@ Classic 模式全部原样。
 | 触发（Native 原版） | 动作/表现 | 备注 |
 | --- | --- | --- |
 | 桌面左键（非猫身） | `pawLeft` | 原版 `press(Left)` |
-| 桌面右键（含猫身） | `pawRight` | 猫身右键不弹菜单；菜单走托盘右键 |
+| 桌面右键短按（<0.25s，含猫身） | `pawRight` | 猫身右键不弹菜单；菜单走托盘右键。**按住 ≥0.25s 走右键毛线球追逐（见下）** |
+| 桌面右键按住 ≥0.25s（仅 Idle 且无宿主动作/移动） | 毛线球追逐/抱持/抛出（`yarn` 交互，非独立 clip） | 沿用旧项目 CC4W-22/23/25：按下点出球→猫限速追球→`grab` 抱球→松手 `drop` 淡出；详见 §3.9 |
 | 桌面中键 | `pawBoth` | 原版 `press(Both)` |
 | 左键 650ms 内三连击 | `meow`（约 0.95） | 原版 `press` 内部逻辑 |
 | 系统忙光标 | `loading` → 4s 落 `sit` | 原版 `setSystemLoading` |
@@ -272,10 +273,47 @@ Classic 模式全部原样。
 ### 3.8 Idle 状态动作一览（停靠模式，Harness 空闲且无宿主动作）
 
 - **常态自动**：`Idle`（站姿待机 4.0s 循环）→ 安静约 1s 自动 `Sit`（坐姿 4.0s 循环）→ 安静满 60s 自动 `LieDown`（2.1s）→ `Sleep`（进入 C 类）。
-- **A 类原版交互（原地）**：桌面左键→`pawLeft`、右键→`pawRight`、中键→`pawBoth`；左键 650ms 三连击→`meow`；系统忙光标→`loading`（4s 后落 sit）；复制/粘贴→纸条叠加（粘贴附 `pawBoth`）；拖文件/仅推爪→`stretch` 推姿；拖窗口边框→`stretch` 拔河；猫头急戳→惊吓姿态；任务栏边缘→趴边晃尾；屏幕左/右边缘停留约 1.25s→`WallStretch`（边缘条件满足时）。
+- **A 类原版交互（原地）**：桌面左键→`pawLeft`；桌面右键**短按 <0.25s**→`pawRight`；中键→`pawBoth`；左键 650ms 三连击→`meow`；系统忙光标→`loading`（4s 后落 sit）；复制/粘贴→纸条叠加（粘贴附 `pawBoth`）；拖文件/仅推爪→`stretch` 推姿；拖窗口边框→`stretch` 拔河；猫头急戳→惊吓姿态；任务栏边缘→趴边晃尾；屏幕左/右边缘停留约 1.25s→`WallStretch`（边缘条件满足时）。
+- **右键按住 ≥0.25s**：放毛线球并追逐/抱球/松手抛出，详见 §3.9。
 - **原版 Idle 自动彩蛋**（用户开启「趣味互动彩蛋」时）：`Sit` 超过 1.45s 且冷却 20s 到点→`GroomPaw`/`TailChase` 交替；完整 Wake 结束且去 Idle→`BigStretch` 1.05s；`WallStretch` 见上；`HeadShake` 需长 Run 结束（Idle 正常不跟光标，仅点击随机/Classic 可能触发）；`PounceWiggle` 原版需光标跳远（停靠 Idle 通常不触发，Classic 保留）。
 - **猫身左键单击**：从 Busy 池（16 项）随机播一个一次性动作（含 Move 6 与原地 10）；不改变 Harness 状态，播完回 Idle。**猫身左键拖动**：移动停靠点。
-- **不包含**：没有 Idle 点击随机池（`idle/sit/stretch/meow` 不作为点击随机池）；`stretch`/`meow` 仅原版交互触发；音量键 meow 不接入；左键拖空白处出毛线球不启用（毛线球只由 Busy/点击随机抽到的 `yarn` Move 执行）。
+- **不包含**：没有 Idle 点击随机池（`idle/sit/stretch/meow` 不作为点击随机池）；`stretch`/`meow` 仅原版交互触发；音量键 meow 不接入；左键拖空白处出毛线球不启用（毛线球由 Busy 池/点击随机抽到的 `yarn` Move，以及右键按住 ≥0.25s 的交互触发）。
+
+### 3.9 右键长按毛线球追逐（Harness Idle 交互，沿用旧项目 CC4W-22/23/25/34/35）
+
+这是从旧 CatCursor4Win 移植的宿主交互，**不是 Native 原生行为**（Native 原生是左键拖空白处出球并跟光标），只在 **Harness 停靠模式 + Idle + 无宿主动作/无 Move、未在拖动** 时允许；Sleep/Busy/宿主动作/Move 进行中不响应右键毛线球。
+
+**触发与计时**
+
+- 右键按下（任意位置，包含猫身；猫身右键不弹菜单，菜单走托盘）：
+  - **< 0.25s 松开** → 按原版短按 `pawRight`（仅 Idle 且无宿主动作/未在 Busy/Sleep；否则丢弃）。
+  - **按住满 0.25s（`kRightHoldYarnSeconds=0.25`）** → 进入右键毛线球流程（不触发 `pawRight`）。状态机同旧项目 `rightDown_/rightDownAt_/rightSpawned_`。
+- 按下后如果中途进入 Sleep/Busy/宿主 Move/拖动，则取消本次右键流程（不生成球、不触发爪）。
+- 按住期间（`rightDown_ == true`）：
+  - 球放在按下点（球心夹在当前猫所在显示器的工作区锚点范围内，猫/球不出屏；跨显示器按下夹到本屏边界；Native 坐标按 DIP）；
+  - **球先留在按下点/光标处，不会被吸向猫爪**；按住移动鼠标时球跟随指针（夹紧工作区），直到被 `grab` 之前一直如此；
+  - 猫用**合成指针代理追逐**：从猫鼻尖起步，满速朝球心推进（旧项目速度 `HP_CHASE_SPEED_AT_BASE=660 DIP/s`，按猫缩放等比；起点从鼻尖起，单帧位移有界；不要直接把球心喂给 `pointerMove` 造成瞬移）。先 walk 几帧 → 达到 Native `runOn` 后进入真实 `run` 步态；
+  - 到达判定：代理到达球心（≤0.05 DIP）**且** 猫真实鼻尖到球距离进入原版 `PA` 伸爪距离（约 `34×scale` DIP）**且** `gait == idle`（收速后再抓，不能带着跑步姿势抓球）→ 调 Native `grab(height, dy)` 进入抱球（`stretch` 叠加，`mA_` on）；之后球按原版 carry/握持逻辑跟着猫爪位置（Native `p.mA_` 相关代码/`YarnBall::carry` 参考 `main.cpp` 现有毛线球渲染）。
+- **松开右键**（无论是否已经抓到球）：
+  - 立即结束追逐/抱球：若已 `grab` 则 `drop()`；球按原版 `drop` 物理抛出（旧项目：速度死区 60、上限 1100、摩擦、墙反弹；Native 可复用 `YarnBall::releaseVelocity/release` 现有实现），随后球淡出约 0.9s（复用 Native 现有毛线球窗口与淡出逻辑）；
+  - 猫**停在松开瞬间所在位置，不回停靠点**；按旧项目 `updateDockAfterChase()`：把当前猫位置经工作区锚点边界夹紧后写为新停靠点（`home`，持久化到 `harness_prefs`），并让 `restOffset` 与新停靠点对齐，避免位置跳变/累积漂移；
+  - 如果松开时还没跑到球（追逐中），猫也停在当前位置并更新停靠点；球照常 drop/淡出；
+  - 结束后回到 Idle（重置 idle 计时、正常走 `idle→sit→lieDown→sleep`）。
+- **打断规则**：
+  - 追逐/抱球期间（相当于你的 `moveAction / host action`）：屏蔽桌面左/中键、滚轮、三连击、猫身点击随机、A 类其他触发、点击拖动停靠；不触发睡眠自动进入（`XA_` 被 pointer/grab 重置）；`setSleepAfter(60)` 保持但不会到点睡；松手后才恢复所有交互。
+  - 右键按住过程中 Harness 变忙：先完成/等待松开与 drop（不打断正在进行的右键流程），然后进入 Busy；Harness 空闲后的 Sleep 计时重置。若用户一直按着不松，Busy 等待（保持与旧项目 `busyGap` 等待 `!rightDown_ && !rightSpawned_` 一致）；可加“按住超过 ~10s 自动取消”保护可另行确认（默认不自动取消）。
+  - 球窗口点击穿透、显示/隐藏、淡出与 Busy yarn 共用同一套 `YarnSession`/毛线球窗口逻辑（不要两套并行窗口）。
+- **速度/动画注意**：
+  - 目标 660 DIP/s（旧项目值）；在 Native 上用 run 步态探针验证是否脚滑/超过可跟随上限；若 660 出现明显打滑，则在 440–660 间标定一个不滑步的最高值（例如 520–560）并写入 `docs/harness/ACTIONS.md`/实测记录；
+  - 合成指针每帧连续推进（60Hz 下 660 DIP/s ≈ 11 DIP/帧 < 150 jump 阈值）；合成指针速度需超过 Native `runOn=185` 才能进入 run；起步沿旧曲线从鼻尖朝向球心（用每帧受限朝向/限速，勿一帧瞬移）；
+  - 球与指针、猫身全部夹在当前显示器工作区的锚点边界内；跨显示器先按本屏夹紧；DPI 变化/多屏行为在自测中覆盖。
+
+**验收（加入 H2/H4 自测）**
+
+- 右键短按 <0.25s → `pawRight`；按住 ≥0.25s → 出球并追逐；Sleep/Busy/宿主动作中右键长按不触发出球；
+- 追逐过程中球在光标/按下点（不被吸向猫爪），猫走真实 walk→run，单帧位移有界、无瞬移、不裁切；球靠近时 proxy 到点 + 鼻尖进入 34×scale + gait idle 后 `grab` 抱球；
+- 松开后 drop 抛出淡出 0.9s，猫停在当前位置且新停靠点被保存（重启后仍在）；结束回 Idle；期间屏蔽其他输入；Harness 变忙时等右键流程结束再进 Busy；
+- 复用现有 `YarnBall`/毛线球窗口，不新增内存泄漏；性能与 Busy yarn 一致。
 
 ---
 
@@ -427,12 +465,12 @@ dockY=...
 - **修改**：`src/tray_menu.h`、`src/main.cpp` 的 `makeTrayCmdIds/getTrayMenuState/handleCommand`、`src/harness/prefs.h`、`menu_bridge.h`。
 - **验收**：上游 `--render-menu` / `--self-test` 菜单部分通过；中英文标签正确；点击模式可实时切换并持久化；忙碌移动范围四档 Radio 默认“中”、持久化且传入 MoveDriver；自然醒开关持久化且控制 Sleep 自然醒；集成四个安装/卸载和刷新命令有实际动作（H5 完成前可调用 stub 并输出日志/返回）。
 
-### H2 — A 类原版交互 + 猫身点击规则 + Idle/Sleep 状态机
+### H2 — A 类原版交互 + 猫身点击规则 + 右键长按毛线球输入/计时 + Idle/Sleep 状态机
 
-- **目标**：在 Harness Idle 下恢复 Native 原版交互（原地）；实现猫身点击随机、拖动停靠、Sleep 流程与自然醒、`funAnims` 分级控制。
+- **目标**：在 Harness Idle 下恢复 Native 原版交互（原地）；实现猫身点击随机、拖动停靠、右键长按 0.25s 计时与短按 `pawRight`、Sleep 流程与自然醒、`funAnims` 分级控制。
 - **修改**：`src/harness/driver.h`、`behavior.h`、`dock.h`、`src/main.cpp` 的输入 seam、`src/cat_controller.h`（`setSleepAfter`）。
-- **行为**：§3.1 / §3.3 / §3.6 的全部规则；`funAnims` Idle 跟随用户设置、Busy/Sleep 强制 false；进入 Wake 时按 §3.3 处理 BigStretch/恢复；`--harness-simulate-busy 1|0` 可驱动 Busy/Idle 切换（这个任务只需状态切换和 Wake/Sleep，不要求 Busy 池全部动作）。
-- **验收**：`--harness-self-test` 覆盖：静止 60s 入睡、关闭自然醒后不自醒、自然醒区间 60–600、点击猫身唤醒、Harness 忙唤醒、Sleep 屏蔽其他交互、Idle 点击猫身（先实现从 Busy 池抽 trigger 可执行项/TODO 占位）、点击打断规则、Classic 不变。手动验证桌面左/右/中键/三连击/系统忙/剪贴板/文件拖拽/缩放等原地生效。
+- **行为**：§3.1 / §3.3 / §3.6 / §3.9（输入计时与状态机、打断/屏蔽规则）的全部规则；`funAnims` Idle 跟随用户设置、Busy/Sleep 强制 false；进入 Wake 时按 §3.3 处理 BigStretch/恢复；`--harness-simulate-busy 1|0` 可驱动 Busy/Idle 切换（这个任务只需状态切换和 Wake/Sleep，不要求 Busy 池全部动作）。
+- **验收**：`--harness-self-test` 覆盖：静止 60s 入睡、关闭自然醒后不自醒、自然醒区间 60–600、点击猫身唤醒、Harness 忙唤醒、Sleep 屏蔽其他交互、Idle 点击猫身（先实现从 Busy 池抽 trigger 可执行项/TODO 占位）、点击打断规则、右键短按 <0.25s→pawRight / ≥0.25s 进入右键毛线球状态且长按期间不进 Busy 打断、Classic 不变。手动验证桌面左/右/中键/三连击/系统忙/剪贴板/文件拖拽/缩放等原地生效。
 
 ### H3 — Busy 调度器 + 原地随机动作（Trigger 后端）
 
@@ -441,12 +479,12 @@ dockY=...
 - **行为**：§3.6 进入/退出/空档 3s/初始 0.6s 朝向/洗牌袋不连续重复/超时；原地动作 `trigger`：paw×3、spinFall、purr360、loading、BigStretch、HeadShake、GroomPaw、TailChase；Sleep→Busy 先 Wake；Busy 结束等当前动作；点击猫身 Idle 随机/打断规则。
 - **验收**：`--harness-self-test` 的确定性时钟测试：池子 16 项、无连续重复、gap、Busy 进出、Wake 后 Busy、点击打断/忽略/随机；手动 `--harness-simulate-busy 1` 能看到原地动作循环 & funAnims 不干扰。
 
-### H4 — MoveDriver（曲线移动 6 项）
+### H4 — MoveDriver（曲线移动 6 项）+ 右键长按毛线球追逐
 
-- **目标**：实现 `walk / run / roll / yarn / PounceWiggle / WallStretch` 的 Move 驱动与回停靠，并接入 Busy 池与点击随机。
-- **修改**：`src/harness/move_driver.h`、`driver.h`、`behavior.h`、`src/cat_controller.h`（若需 WallStretch 方向入口）、`selftest.h`。
-- **规格**：§3.2 + §3.7（四档移动范围 `busyMoveRange` 的 R/目标距离/速度上限/回程规则/步态安全约束）；参考旧项目 `pet_behavior.h` 的 `moveActionNames / moveCruiseSpeedForLength / moveLegDuration / bezierProgressFactor / sleepSecondsFromUnit` 与 `app_behavior.cpp` 的 Beziers/`pickRoamTarget`/`pickYarnTarget`/`advanceHostLeg` 等；在 Native 上用合成指针 + `cat_controller` 现有 follow/`scroll`/`grab/drop` 实现，不复制动画内核；每个 Move 结束位置回到 `home`（必要时重建控制器复位）；WallStretch：先走到最近左右屏边缘（贴边）→触发 4.6s → 直线走回；`PounceWiggle`：0.68s 蓄力+冲刺去目标→直线归位。`yarn` 复用现有 `YarnBall` + 毛线球窗口渲染（见 `main.cpp::renderFrame` 毛线球绘制逻辑，需让扩展驱动其显示/物理/淡出）。
-- **验收**：`--harness-self-test` 用模拟指针/状态验证 Move 状态机、曲线长度/速度、四档范围的 R 与目标距离/速度 cap/回程策略（含 `Lret > 500 → run`、walk/roll 距离封顶、全屏目标在 work area 内）、单帧位移有界（<150 且无瞬移）、run 段真实处于 `run` 步态、不滑步、归位误差、`wallStretch` 不受 R 限制且方向/结束正确、`PounceWiggle` 后接跑、`yarn` 不中断；多 DPI/显示器下边界夹紧；手动 `--harness-simulate-busy 1` 逐档验证 6 项画面自然且均回到停靠点；Busy 16 项完整洗牌循环运行 2–3 分钟无卡死。若实测 run 步态阈值/上限有偏差，调整速度下限/上限并同步更新 §3.7 文档。
+- **目标**：实现 `walk / run / roll / yarn / PounceWiggle / WallStretch` 的 Move 驱动与回停靠，并接入 Busy 池与点击随机；同时实现 §3.9 右键长按毛线球追逐（复用同一套 `YarnSession` / 毛线球窗口与追逐逻辑）。
+- **修改**：`src/harness/move_driver.h`（含 `YarnSession`：Busy 自动 yarn 与右键长按 yarn 共用）、`driver.h`、`behavior.h`、`src/cat_controller.h`（若需 WallStretch 方向入口）、`selftest.h`。
+- **规格**：§3.2 + §3.7（四档移动范围 `busyMoveRange` 的 R/目标距离/速度上限/回程规则/步态安全约束）+ §3.9（右键长按：0.25s 计时、按下点出球、660 DIP/s 限速代理追球、`grab` 抱球、松开 `drop` 物理/900ms 淡出、停在原地并更新停靠点、屏蔽与 Busy 等待、动画标定）；参考旧项目 `pet_behavior.h` 的 `moveActionNames / moveCruiseSpeedForLength / moveLegDuration / bezierProgressFactor / sleepSecondsFromUnit` 与 `app_behavior.cpp` 的 Beziers/`pickRoamTarget`/`pickYarnTarget`/`advanceHostLeg`/`updateDockAfterChase` 及 `app_input.cpp` 的 `handleGlobalRightDown/Up`、`app.cpp` 右键 0.25s 放球逻辑；在 Native 上用合成指针 + `cat_controller` 现有 follow/`scroll`/`grab/drop` 实现，不复制动画内核；每个 Busy Move 结束位置回到 `home`（必要时重建控制器复位），右键长按 yarn 结束则更新停靠点为当前猫位置；WallStretch：先走到最近左右屏边缘（贴边）→触发 4.6s → 直线走回；`PounceWiggle`：0.68s 蓄力+冲刺去目标→直线归位。`yarn` 复用现有 `YarnBall` + 毛线球窗口渲染（见 `main.cpp::renderFrame` 毛线球绘制逻辑，需让扩展驱动其显示/物理/淡出）。
+- **验收**：`--harness-self-test` 用模拟指针/状态验证 Move 状态机、曲线长度/速度、四档范围的 R 与目标距离/速度 cap/回程策略（含 `Lret > 500 → run`、walk/roll 距离封顶、全屏目标在 work area 内）、单帧位移有界（<150 且无瞬移）、run 段真实处于 `run` 步态、不滑步、归位误差、`wallStretch` 不受 R 限制且方向/结束正确、`PounceWiggle` 后接跑、`yarn` 不中断；**右键长按：<0.25s 短按→pawRight；≥0.25s 出球并追（球不吸向爪、proxy 到点+鼻尖≤34×scale+gait idle 才 grab）、移动中球跟随指针且夹在当前屏工作区、松开 drop 淡出 0.9s、猫停在当前位置并持久化新停靠点、Busy 等待按住流程结束**；多 DPI/显示器下边界夹紧；手动 `--harness-simulate-busy 1` 逐档验证 6 项画面自然且均回到停靠点；Busy 16 项完整洗牌循环运行 2–3 分钟无卡死；右键长按追球/抱球/松手/重启记忆手动验证。若实测 run 步态阈值/上限或 660 追球速度有偏差，调整并同步更新 §3.7/§3.9 文档。
 
 ### H5 — Harness 聚合、安装器与后台轮询
 
