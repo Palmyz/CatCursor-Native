@@ -1145,6 +1145,278 @@ inline void testStateSources(Ctx& c, const std::wstring& tmp) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 朝向：Idle 面向真实鼠标位置；Busy 面向屏幕（工作区）中心；原地转向不移动停靠点
+// ---------------------------------------------------------------------------
+inline void testFacing(Ctx& c, const std::wstring& tmp) {
+    auto yawDiff = [](double a, double b) {
+        return std::atan2(std::sin(a - b), std::cos(a - b));
+    };
+    // 1) Idle：向真实鼠标方向转向；停住不动也不回落；根位置严格固定
+    {
+        Sim s; std::wstring pf = freshPath(tmp, L"face_idle_prefs.txt"); c.check(s.init(pf), "facing idle init");
+        const Vec2 home = s.home();
+        Vec2 mouse{400.0, 300.0};
+        s.setCursor(mouse);
+        s.stepFor(1500.0);
+        const double target1 = std::atan2(mouse.x - home.x, (mouse.y - home.y) / kCatDV);
+        const double yaw1 = s.app.ext.frame.pose.root.yaw;
+        { char b[128]; std::snprintf(b, sizeof(b), "  facing idle target=%.3f yaw=%.3f\n", target1, yaw1); c.log += b; }
+        c.check(std::fabs(yawDiff(yaw1, target1)) < 0.12, "朝向: Idle 原地转向真实鼠标位置");
+        c.check(len(s.root() - home) <= 1.0, "朝向: Idle 转向鼠标不移动停靠点");
+        // 鼠标不动再等 1.2s：保持朝鼠标（不会被上游 idle 自动转回 rest yaw 抢走）
+        s.stepFor(1200.0);
+        c.check(std::fabs(yawDiff(s.app.ext.frame.pose.root.yaw, target1)) < 0.15, "朝向: 鼠标静止后保持朝向鼠标");
+        c.check(len(s.root() - home) <= 1.0, "朝向: 保持朝向鼠标期间根位置固定");
+        // 鼠标移到另一侧：重新转向新方向
+        mouse = {1500.0, 200.0};
+        s.setCursor(mouse);
+        s.stepFor(1800.0);
+        const double target2 = std::atan2(mouse.x - home.x, (mouse.y - home.y) / kCatDV);
+        { char b[128]; std::snprintf(b, sizeof(b), "  facing idle2 target=%.3f yaw=%.3f\n", target2, s.app.ext.frame.pose.root.yaw); c.log += b; }
+        c.check(std::fabs(yawDiff(s.app.ext.frame.pose.root.yaw, target2)) < 0.12, "朝向: 鼠标换方向后跟随转向");
+        c.check(len(s.root() - home) <= 1.0, "朝向: 二次转向不移动停靠点");
+    }
+    // 2) Busy：面向工作区（屏幕）中心；空档与非 Move 动作期间保持；退出 Busy 回 Idle 再面向鼠标
+    {
+        Sim s; std::wstring pf = freshPath(tmp, L"face_busy_prefs.txt"); c.check(s.init(pf), "facing busy init");
+        const Vec2 home = s.home();
+        const Vec2 center{s.app.ext.workDip.cx(), s.app.ext.workDip.cy()};
+        s.setCursor({300.0, 400.0}); // 先让 Idle 朝向鼠标（与中心方向不同）
+        s.stepFor(1000.0);
+        s.app.ext.simBusy = true;
+        for (int i = 0; i < 300 && s.app.ext.phase != PetPhase::Busy; ++i) s.step(16.0);
+        c.check(s.app.ext.phase == PetPhase::Busy, "朝向 busy: 进入 Busy");
+        // 暂停自动动作抽取，验证 Busy 空档朝向中心
+        s.app.ext.busyNextAt = s.now + 100000.0;
+        s.stepFor(1800.0);
+        const double targetCenter = std::atan2(center.x - home.x, (center.y - home.y) / kCatDV);
+        { char b[128]; std::snprintf(b, sizeof(b), "  facing busy target=%.3f yaw=%.3f\n", targetCenter, s.app.ext.frame.pose.root.yaw); c.log += b; }
+        c.check(std::fabs(yawDiff(s.app.ext.frame.pose.root.yaw, targetCenter)) < 0.12, "朝向: Busy 空档转向屏幕中心");
+        c.check(len(s.root() - home) <= 1.0, "朝向: Busy 转向中心不移动停靠点");
+        // Busy 原地动作期间仍保持面向中心
+        s.app.ext.startBusyAction(s.app, static_cast<int>(PoolId::PawLeft), s.now);
+        s.stepFor(900.0);
+        c.check(s.app.ext.phase == PetPhase::Busy && !s.app.ext.move.active, "朝向 busy: 原地动作进行中");
+        c.check(std::fabs(yawDiff(s.app.ext.frame.pose.root.yaw, targetCenter)) < 0.15, "朝向: Busy 原地动作期间保持面向屏幕中心");
+        c.check(len(s.root() - home) <= 1.0, "朝向: Busy 原地动作期间根位置固定");
+        // 继续等 1.2s（跨动作结束回到 Busy 空档）仍保持中心朝向
+        s.stepFor(1200.0);
+        c.check(std::fabs(yawDiff(s.app.ext.frame.pose.root.yaw, targetCenter)) < 0.15, "朝向: Busy 空档持续保持面向中心");
+        // 退出 Busy 回 Idle：重新面向鼠标
+        s.app.ext.busyGraceSec = 0.01;
+        s.app.ext.simBusy = false;
+        for (int i = 0; i < 400 && s.app.ext.phase != PetPhase::Idle; ++i) s.step(16.0);
+        c.check(s.app.ext.phase == PetPhase::Idle, "朝向 busy: 退出 Busy 回 Idle");
+        const Vec2 mouse{450.0, 260.0};
+        s.setCursor(mouse);
+        s.stepFor(1800.0);
+        const double targetMouse = std::atan2(mouse.x - home.x, (mouse.y - home.y) / kCatDV);
+        c.check(std::fabs(yawDiff(s.app.ext.frame.pose.root.yaw, targetMouse)) < 0.12, "朝向: Busy 退出后 Idle 重新面向鼠标");
+        c.check(len(s.root() - home) <= 1.0, "朝向: Busy 退出后根位置固定");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 左键拖动最高优先级：可打断 Sleep/Waking/Busy/OneShot/Move/右键毛线球；松手按实际状态恢复
+// ---------------------------------------------------------------------------
+inline void testDragPriority(Ctx& c, const std::wstring& tmp) {
+    auto enterSleep = [&](Sim& s) -> bool {
+        s.app.ext.prefs.sleepAfterSec = 0.25;
+        s.app.ext.prefs.sleepAutoWake = false;
+        s.app.ext.resetControllerAtHome(s.app, s.now);
+        for (int i = 0; i < 700; ++i) {
+            s.step(16.0);
+            if (s.app.ext.phase == PetPhase::Sleep && s.app.ext.hasFrame &&
+                std::strcmp(s.app.ext.frame.state, "sleep") == 0) return true;
+        }
+        return false;
+    };
+    auto dragCatBy = [&](Sim& s, Vec2 delta, int steps) {
+        Vec2 down = s.root() + Vec2{0, -20};
+        s.mouse(WM_LBUTTONDOWN, down);
+        s.step(16.0);
+        Vec2 cur = down;
+        for (int i = 1; i <= steps; ++i) {
+            cur = down + delta * (static_cast<double>(i) / static_cast<double>(steps));
+            s.moveMouse(cur);
+            s.step(16.0);
+        }
+        return cur;
+    };
+
+    // 1) Sleep 中被拖动打断；拖动期间不睡回去；松手回 Idle，随后按正常 idle 计时再入睡
+    {
+        Sim s; std::wstring pf = freshPath(tmp, L"drag_sleep_prefs.txt"); c.check(s.init(pf), "drag sleep init");
+        c.check(enterSleep(s), "drag sleep: 先进入 Sleep");
+        Vec2 beforeHome = s.home();
+        Vec2 down = s.root() + Vec2{0, -20};
+        s.mouse(WM_LBUTTONDOWN, down);
+        s.step(16.0);
+        c.check(s.app.ext.leftDown && s.app.ext.leftOnCat && s.app.ext.phase == PetPhase::Sleep, "drag sleep: 按下先记录候选不打瞌睡状态");
+        for (int i = 1; i <= 5; ++i) {
+            s.moveMouse(down + Vec2{-8.0 * i, -5.0 * i});
+            s.step(16.0);
+        }
+        c.check(s.app.ext.leftDragging && s.app.ext.phase == PetPhase::Idle, "drag sleep: 移动 >=4 DIP 打断 Sleep 进入 Idle");
+        c.check(len(s.home() - beforeHome) > 20.0, "drag sleep: 拖动更新停靠点");
+        // 拖动持续 >1s（远超 sleepAfter=0.25s），不应在拖动中进入 lieDown/sleep
+        bool dozedDuringDrag = false;
+        for (int i = 0; i < 90; ++i) {
+            s.step(16.0);
+            if (s.app.ext.hasFrame && isSleepState(s.app.ext.frame.state)) dozedDuringDrag = true;
+        }
+        c.check(s.app.ext.leftDragging && s.app.ext.phase == PetPhase::Idle && !dozedDuringDrag, "drag sleep: 拖动期间冻结睡眠不自动睡回");
+        Vec2 cur = down + Vec2{-40.0, -25.0};
+        s.mouse(WM_LBUTTONUP, cur);
+        c.check(!s.app.ext.leftDragging && s.app.ext.phase == PetPhase::Idle, "drag sleep: 松手立即回 Idle");
+        s.step(16.0);
+        c.check(s.app.ext.phase == PetPhase::Idle, "drag sleep: 空闲松手后保持 Idle");
+        s.stepFor(200.0);
+        c.check(len(s.root() - s.home()) <= 2.0, "drag sleep: 松手后锚定新停靠点");
+        // 正常空闲计时（prefs.sleepAfterSec=0.25）下会再次自然入睡
+        bool sleptAgain = false;
+        for (int i = 0; i < 700; ++i) {
+            s.step(16.0);
+            if (s.app.ext.phase == PetPhase::Sleep && s.app.ext.hasFrame &&
+                std::strcmp(s.app.ext.frame.state, "sleep") == 0) { sleptAgain = true; break; }
+        }
+        c.check(sleptAgain, "drag sleep: 松手回 Idle 后按正常规则可再次入睡");
+    }
+
+    // 2) Sleep 拖动中状态源变忙：松手后立即进入 Busy
+    {
+        Sim s; std::wstring pf = freshPath(tmp, L"drag_sleep_busy_prefs.txt"); c.check(s.init(pf), "drag sleep busy init");
+        c.check(enterSleep(s), "drag sleep busy: 先进入 Sleep");
+        Vec2 cur = dragCatBy(s, Vec2{-60.0, -30.0}, 6);
+        c.check(s.app.ext.leftDragging && s.app.ext.phase == PetPhase::Idle, "drag sleep busy: 拖动打断 Sleep");
+        s.app.ext.simBusy = true;
+        s.mouse(WM_LBUTTONUP, cur);
+        c.check(!s.app.ext.leftDragging && s.app.ext.phase == PetPhase::Idle, "drag sleep busy: 松手先回 Idle");
+        s.step(16.0);
+        s.step(16.0);
+        c.check(s.app.ext.phase == PetPhase::Busy, "drag sleep busy: 松手后实际状态源忙 -> 进入 Busy");
+        s.app.ext.simBusy = false;
+    }
+
+    // 3) Waking 中被拖动打断；松手后保持 Idle 不残留 Waking
+    {
+        Sim s; std::wstring pf = freshPath(tmp, L"drag_wake_prefs.txt"); c.check(s.init(pf), "drag wake init");
+        c.check(enterSleep(s), "drag wake: 先进入 Sleep");
+        Vec2 catPt = s.root() + Vec2{0, -20};
+        s.mouse(WM_LBUTTONDOWN, catPt);
+        s.mouse(WM_LBUTTONUP, catPt);
+        s.step(16.0);
+        bool waking = false;
+        for (int i = 0; i < 60 && !waking; ++i) {
+            if (s.app.ext.phase == PetPhase::Waking || (s.app.ext.hasFrame && std::strcmp(s.app.ext.frame.state, "wake") == 0)) waking = true;
+            s.step(16.0);
+        }
+        c.check(waking, "drag wake: 点击猫身进入 Waking/Wake");
+        // 立刻在猫身按下并移动（Waking 中旧实现忽略左键）
+        Vec2 down = s.root() + Vec2{0, -20};
+        s.mouse(WM_LBUTTONDOWN, down);
+        c.check(s.app.ext.leftDown && s.app.ext.leftOnCat, "drag wake: Waking 中左键按下也记录拖动候选");
+        s.step(16.0);
+        Vec2 cur = down;
+        for (int i = 1; i <= 5; ++i) {
+            cur = down + Vec2{-9.0 * i, -4.0 * i};
+            s.moveMouse(cur);
+            s.step(16.0);
+        }
+        c.check(s.app.ext.leftDragging && s.app.ext.phase == PetPhase::Idle, "drag wake: 移动打断 Waking 进入 Idle");
+        c.check(!s.app.ext.wakeToBusy && !s.app.ext.wakingSawWake, "drag wake: 清除 Waking 标志");
+        s.mouse(WM_LBUTTONUP, cur);
+        bool residualWake = false;
+        for (int i = 0; i < 60; ++i) {
+            s.step(16.0);
+            if (s.app.ext.phase == PetPhase::Waking) residualWake = true;
+        }
+        c.check(!s.app.ext.leftDragging && s.app.ext.phase == PetPhase::Idle && !residualWake, "drag wake: 松手后保持 Idle 不残留 Waking");
+    }
+
+    // 4) OneShot（原地宿主动作）被拖动打断；松手回 Idle
+    {
+        Sim s; std::wstring pf = freshPath(tmp, L"drag_oneshot_prefs.txt"); c.check(s.init(pf), "drag oneshot init");
+        s.app.ext.startOneShotAction(s.app, static_cast<int>(PoolId::Loading), s.now);
+        s.stepFor(250.0);
+        c.check(s.app.ext.phase == PetPhase::OneShot, "drag oneshot: 已在 OneShot");
+        Vec2 cur = dragCatBy(s, Vec2{-50.0, -22.0}, 5);
+        c.check(s.app.ext.leftDragging && s.app.ext.phase == PetPhase::Idle && s.app.ext.oneShotId == -1 && s.app.ext.oneShotClip == -1,
+                "drag oneshot: 拖动打断 OneShot 并清除动作");
+        s.mouse(WM_LBUTTONUP, cur);
+        s.step(16.0);
+        s.step(16.0);
+        c.check(s.app.ext.phase == PetPhase::Idle, "drag oneshot: 松手后保持 Idle（不恢复一次性动作）");
+    }
+
+    // 5) Busy Move 进行中被拖动打断；松手后因状态源仍忙重新进入 Busy
+    {
+        Sim s; std::wstring pf = freshPath(tmp, L"drag_move_prefs.txt"); c.check(s.init(pf), "drag move init");
+        s.app.ext.simBusy = true;
+        bool sawMove = false;
+        for (int i = 0; i < 6000; ++i) {
+            s.step(16.0);
+            if (s.app.ext.phase == PetPhase::Busy && s.app.ext.move.active) { sawMove = true; break; }
+        }
+        c.check(sawMove, "drag move: Busy 中进入曲线 Move");
+        Vec2 cur = dragCatBy(s, Vec2{-70.0, 24.0}, 6);
+        c.check(s.app.ext.leftDragging && s.app.ext.phase == PetPhase::Idle && !s.app.ext.move.active,
+                "drag move: 拖动打断 Move 并清空移动状态");
+        c.check(!s.app.yarnActive && !s.app.yarnHeld, "drag move: 拖动清理毛线球状态");
+        s.mouse(WM_LBUTTONUP, cur);
+        c.check(!s.app.ext.leftDragging && s.app.ext.phase == PetPhase::Idle, "drag move: 松手先回 Idle");
+        s.step(16.0);
+        s.step(16.0);
+        c.check(s.app.ext.phase == PetPhase::Busy, "drag move: 状态源仍忙 -> 松手后重新进入 Busy");
+        s.app.ext.simBusy = false;
+    }
+
+    // 6) 右键长按毛线球（已出球追/抱）被猫身左键拖动打断并清理球；松手回 Idle
+    {
+        Sim s; std::wstring pf = freshPath(tmp, L"drag_yarn_prefs.txt"); c.check(s.init(pf), "drag yarn init");
+        s.mouse(WM_RBUTTONDOWN, {1500.0, 780.0});
+        s.stepFor(320.0);
+        c.check(s.app.ext.rightSpawned && s.app.yarnActive && s.app.yarnHeld, "drag yarn: 右键长按已出球");
+        // 球已出：在猫身按左键应立刻取消右键/球（无需等移动）
+        Vec2 catPt = s.root() + Vec2{0, -20};
+        s.mouse(WM_LBUTTONDOWN, catPt);
+        c.check(!s.app.ext.rightSpawned && !s.app.ext.rightDown && !s.app.yarnActive && !s.app.yarnHeld && !s.app.ext.yarnChaseMode,
+                "drag yarn: 猫身左键按下立即取消右键毛线球并清理状态");
+        s.step(16.0);
+        Vec2 cur = catPt;
+        for (int i = 1; i <= 5; ++i) {
+            cur = catPt + Vec2{-12.0 * i, -6.0 * i};
+            s.moveMouse(cur);
+            s.step(16.0);
+        }
+        c.check(s.app.ext.leftDragging && s.app.ext.phase == PetPhase::Idle, "drag yarn: 左键拖动进入拖动并保持 Idle");
+        s.mouse(WM_LBUTTONUP, cur);
+        c.check(!s.app.ext.leftDragging && s.app.ext.phase == PetPhase::Idle, "drag yarn: 松手回 Idle");
+        s.step(16.0);
+        c.check(s.app.ext.phase == PetPhase::Idle && !s.app.ext.rightSpawned && !s.app.yarnActive, "drag yarn: 松手后不恢复毛线球追球");
+    }
+
+    // 7) 右键长按计时中（未出球）被猫身左键按下取消，不会再补发毛线球
+    {
+        Sim s; std::wstring pf = freshPath(tmp, L"drag_rhold_prefs.txt"); c.check(s.init(pf), "drag rhold init");
+        s.mouse(WM_RBUTTONDOWN, {1500.0, 780.0});
+        s.stepFor(80.0);
+        c.check(s.app.ext.rightDown && !s.app.ext.rightSpawned, "drag rhold: 右键按住计时中");
+        Vec2 catPt = s.root() + Vec2{0, -20};
+        s.mouse(WM_LBUTTONDOWN, catPt); // 此时不松右键也应取消右键计时
+        c.check(!s.app.ext.rightDown, "drag rhold: 猫身左键按下取消右键长按计时");
+        s.stepFor(400.0);
+        c.check(!s.app.ext.rightSpawned && !s.app.yarnActive, "drag rhold: 超过 0.25s 也不补发毛线球");
+        s.mouse(WM_LBUTTONUP, catPt);
+        s.step(16.0);
+        c.check(s.app.ext.phase == PetPhase::OneShot && !s.app.ext.rightSpawned, "drag rhold: 未移动松手按点击规则出随机动作");
+        s.mouse(WM_RBUTTONUP, {1500.0, 780.0});
+        s.step(16.0);
+        c.check(!s.app.ext.rightSpawned && !s.app.yarnActive, "drag rhold: 之后右键抬起不补发毛线球");
+    }
+}
+
 } // namespace dselftest
 
 inline int runDockSelfTest(HINSTANCE hInst) {
@@ -1375,6 +1647,9 @@ inline int runDockSelfTest(HINSTANCE hInst) {
         std::string rep = s.app.ext.statusReport(s.app);
         c.check(rep.find("opencode=") != std::string::npos && rep.find("qoder=") != std::string::npos && rep.find("dsh=") != std::string::npos, "H5: statusReport 包含三源");
     }
+
+    testFacing(c, tmp);
+    testDragPriority(c, tmp);
 
     std::string summary = "dock self-test: " + std::to_string(c.passed) + " passed, " + std::to_string(c.failed) + " failed\n" + c.log;
     summary += "tmp=" + state::wideToUtf8(tmp) + " exists=" + (state::fileExistsW(tmp) || GetFileAttributesW(tmp.c_str()) != INVALID_FILE_ATTRIBUTES ? "1" : "0") + "\n";

@@ -6,6 +6,14 @@ namespace cat {
 namespace dock {
 
 namespace {
+// 鼠标按钮轮询兜底：WH_MOUSE_LL 收不到事件（被 UIPI 屏蔽等）时，用 GetAsyncKeyState 边沿合成逻辑鼠标事件
+// （思路同 HarnessPetLive pollInputFallback）。
+inline bool pollMouseDownLogical(int logicalButton) {
+    int vk = VK_MBUTTON;
+    if (logicalButton == 0) vk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+    else if (logicalButton == 1) vk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_LBUTTON : VK_RBUTTON;
+    return (GetAsyncKeyState(vk) & 0x8000) != 0;
+}
 inline bool readSimBusyFlagFile() {
     std::string t;
     if (!state::readTextFileW(state::simulateBusyFilePath(), t)) return false;
@@ -159,11 +167,13 @@ inline void DockExtension::resetTransientState(App& app) {
     move.abort();
     yarnChaseMode = false;
     moveYarnSpawned = false;
+    rightPollSeenDown = false;
     rightDown = false;
     rightSpawned = false;
     rightGrabbed = false;
     rightProxyArrived = false;
     rightDownOnCat = false;
+    leftPollSeenDown = false;
     leftDown = false;
     leftOnCat = false;
     leftDragging = false;
@@ -203,6 +213,7 @@ inline void DockExtension::resetControllerAtHome(App& app, double now) {
     const double scale = app.sizeVal / 100.0;
     const Vec2 rest = homeRoot + noseOffset(kDockYawDefault, scale);
     auto c = std::make_unique<cat::CatController>(rest.x, rest.y, scale, false);
+    c->setExternalFacing(true);
     c->setBounds(app.viewW, app.viewH);
     c->setFollowSpeed(app.followSpeed);
     c->setSleepAfter(prefs.sleepAfterSec);
@@ -620,32 +631,50 @@ inline void DockExtension::handleCatClick(App& app, double now) {
 
 inline void DockExtension::beginLeftDragIfMoved(App& app, double now) {
     if (!leftDown || !leftOnCat || leftDragging) return;
-    if (phase == PetPhase::Sleep || phase == PetPhase::Waking) return;
     if (!hasCursor) return;
     if (len(cursorDip - leftDownDip) < 4.0) return;
+    // 最高优先级：左键按住移动猫身立即打断一切动作/流程（Sleep/Wake/Busy/Move/OneShot/右键毛线球/桌面拖拽）
     leftDragging = true;
+    const Vec2 rootNow = hasFrame ? Vec2{frame.x, frame.y} : homeRoot;
+    // dragGrabOffset 为按下时记录（光标相对猫根偏移），这样从按下到松开的全部位移都跟手
+    homeRoot = geom.clampHome(rootNow);
     auto* c = app.ctrl.get();
     if (c) {
         c->drop();
         if (resizeTugActive) c->setResizeTug(false);
+        c->setSystemLoading(false);
+        c->setEdgePerch(false);
+        c->setWallEdge(0);
         c->trigger(cat::ClipId::Idle);
+        // 拖动期间冻结睡眠/彩蛋自动触发，松手重建控制器后再按正常规则计时
+        c->setSleepAfter(86400.0);
+        c->setFunAnimations(false);
+        lastFunApplied = false;
     }
     filePushActive = false;
     resizeTugActive = false;
     if (textSelectingLocal) app.textSelecting = false;
     textSelectingLocal = false;
     desktopLeftDown = false;
-    // 取消当前宿主动作（Busy/OneShot/Move 会被重置到 Idle；Busy 状态源仍忙时松手后重新进入）
+    suppressDeskDrag = false;
     move.abort();
     cancelExtensionYarn(app);
+    yarnChaseMode = false;
+    moveYarnSpawned = false;
     currentAction = -1;
     currentIsMove = false;
     oneShotId = -1;
+    oneShotClip = -1;
     oneShotIsMove = false;
+    oneShotSawActive = false;
     busyExitPending = false;
+    busySawActive = false;
+    naturalScheduled = false;
+    wakeToBusy = false;
+    wakingSawWake = false;
+    startleInject = false;
     phase = PetPhase::Idle;
     phaseAt = now;
-    (void)now;
 }
 
 inline void DockExtension::finishLeftDrag(App& app, double now) {
@@ -725,29 +754,66 @@ inline void DockExtension::pollPointer(App& app, POINT pt, double now) {
     updateCursorDip(app, pt, now, true);
     app.lastMouseInputTick.store(GetTickCount(), std::memory_order_relaxed);
 
-    if (!headless && leftDown && leftOnCat && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
-        // 鼠标抬起事件丢失兜底
-        const bool wasDragging = leftDragging;
-        leftDown = false; leftOnCat = false; leftDragging = false;
-        if (wasDragging) finishLeftDrag(app, now); else handleCatClick(app, now);
-    }
-    if (!headless && desktopLeftDown && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
-        auto* c = app.ctrl.get();
-        if (filePushActive && c) c->drop();
-        if (resizeTugActive && c) c->setResizeTug(false);
-        if (textSelectingLocal) app.textSelecting = false;
-        desktopLeftDown = false; suppressDeskDrag = false; filePushActive = false; resizeTugActive = false; textSelectingLocal = false;
-    }
-    if (!headless && rightDown && !rightSpawned && !(GetAsyncKeyState(VK_RBUTTON) & 0x8000)) {
-        const double held = now - rightDownAt;
-        rightDown = false;
-        if (held >= kRightHoldYarnSec * 1000.0 && phase == PetPhase::Idle && !move.active && !leftDragging) {
-            startRightYarn(app, now);
-            releaseRightYarn(app, now);
-        } else if (phase == PetPhase::Idle && !move.active && !leftDragging) {
-            auto* c = app.ctrl.get();
-            if (c) { Vec2 n = currentNose(app); c->press(cat::PawSide::Right, n.x, n.y, now); }
+    if (!headless) {
+        const bool leftPhys = pollMouseDownLogical(0);
+        const bool rightPhys = pollMouseDownLogical(1);
+        if (leftDown || desktopLeftDown) {
+            if (leftPhys) leftPollSeenDown = true;
+        } else {
+            leftPollSeenDown = false;
         }
+        if (rightDown) {
+            if (rightPhys) rightPollSeenDown = true;
+        } else {
+            rightPollSeenDown = false;
+        }
+        // 鼠标抬起事件丢失兜底（仅当本次按住期间确实读到过按下状态，避免 GetAsyncKeyState 不可用导致误判）
+        if (leftDown && leftOnCat && leftPollSeenDown && !leftPhys) {
+            const bool wasDragging = leftDragging;
+            leftDown = false; leftOnCat = false; leftDragging = false;
+            leftPollSeenDown = false;
+            if (wasDragging) finishLeftDrag(app, now); else handleCatClick(app, now);
+        }
+        if (desktopLeftDown && leftPollSeenDown && !leftPhys) {
+            auto* c = app.ctrl.get();
+            if (filePushActive && c) c->drop();
+            if (resizeTugActive && c) c->setResizeTug(false);
+            if (textSelectingLocal) app.textSelecting = false;
+            desktopLeftDown = false; suppressDeskDrag = false; filePushActive = false; resizeTugActive = false; textSelectingLocal = false;
+            leftPollSeenDown = false;
+        }
+        if (rightDown && !rightSpawned && rightPollSeenDown && !rightPhys) {
+            const double held = now - rightDownAt;
+            rightDown = false;
+            rightPollSeenDown = false;
+            if (held >= kRightHoldYarnSec * 1000.0 && phase == PetPhase::Idle && !move.active && !leftDragging) {
+                startRightYarn(app, now);
+                releaseRightYarn(app, now);
+            } else if (phase == PetPhase::Idle && !move.active && !leftDragging) {
+                auto* c = app.ctrl.get();
+                if (c) { Vec2 n = currentNose(app); c->press(cat::PawSide::Right, n.x, n.y, now); }
+            }
+        }
+    }
+
+    // 轮询兜底：WH_MOUSE_LL 被 UIPI/权限拦截收不到事件时，用 GetAsyncKeyState 边沿合成逻辑按钮事件；
+    // 若钩子刚刚已投递同一按钮则跳过，避免重复。
+    if (!headless) {
+        auto synth = [&](int idx, bool& prev, bool curDown, UINT downMsg, UINT upMsg) {
+            if (curDown == prev) return;
+            prev = curDown;
+            if (now - lastHookBtnAt[idx] <= 120.0) return;
+            if (curDown) {
+                if (idx == 0) leftPollSeenDown = true;
+                else if (idx == 1) rightPollSeenDown = true;
+            }
+            pollSynth = true;
+            onMouseEvent(app, curDown ? downMsg : upMsg, pt, 0, now);
+            pollSynth = false;
+        };
+        synth(0, pollLeftDown, pollMouseDownLogical(0), WM_LBUTTONDOWN, WM_LBUTTONUP);
+        synth(1, pollRightDown, pollMouseDownLogical(1), WM_RBUTTONDOWN, WM_RBUTTONUP);
+        synth(2, pollMiddleDown, pollMouseDownLogical(2), WM_MBUTTONDOWN, WM_MBUTTONUP);
     }
 
     // 复制/粘贴键（原版行为）
@@ -768,6 +834,13 @@ inline void DockExtension::pollPointer(App& app, POINT pt, double now) {
 
 inline void DockExtension::onMouseEvent(App& app, UINT msg, POINT pt, int delta, double now) {
     if (!active) return;
+    if (!pollSynth) {
+        int bi = -1;
+        if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) bi = 0;
+        else if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP) bi = 1;
+        else if (msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP) bi = 2;
+        if (bi >= 0) lastHookBtnAt[bi] = now;
+    }
     ensureReady(app, now);
     auto* c = app.ctrl.get();
     if (!c) return;
@@ -778,23 +851,26 @@ inline void DockExtension::onMouseEvent(App& app, UINT msg, POINT pt, int delta,
     switch (msg) {
         case WM_LBUTTONDOWN: {
             if (leftDown || desktopLeftDown) break;
-            if (rightDown || rightSpawned) break;
-            if (phase == PetPhase::Waking) break;
             const bool onCat = hitCat(app, pt);
             if (onCat) {
-                if (phase == PetPhase::Idle || phase == PetPhase::Busy || phase == PetPhase::OneShot || phase == PetPhase::Sleep) {
-                    leftDown = true;
-                    leftOnCat = true;
-                    leftDragging = false;
-                    leftDownAt = now;
-                    leftDownScr = pt;
-                    leftDownDip = dip;
-                    dragGrabOffset = dip - homeRoot;
-                }
-            } else if (phase == PetPhase::Idle && !move.active && !rightSpawned) {
+                // 最高优先级：左键按在猫身上始终记录拖动候选（Sleep/Waking/Busy/Move/OneShot/右键毛线球均可）
+                // 按下即取消右键长按/毛线球（同 HarnessPetLive beginDrag 的 resetRightState）；
+                // 只有移动 ≥4 DIP 才打断一切动作进入拖动，未移动松手仍走点击规则。
+                if (rightDown || rightSpawned) cancelExtensionYarn(app);
+                leftPollSeenDown = false;
+                leftDown = true;
+                leftOnCat = true;
+                leftDragging = false;
+                leftDownAt = now;
+                leftDownScr = pt;
+                leftDownDip = dip;
+                const Vec2 rootNow = hasFrame ? Vec2{frame.x, frame.y} : homeRoot;
+                dragGrabOffset = dip - rootNow;
+            } else if (phase == PetPhase::Idle && !move.active && !rightDown && !rightSpawned) {
                 if (isSleepState(hasFrame ? frame.state : "idle")) break;
                 const Vec2 n = currentNose(app);
                 c->press(cat::PawSide::Left, n.x, n.y, now);
+                leftPollSeenDown = false;
                 desktopLeftDown = true;
                 desktopDownAt = now;
                 deskDownScr = pt;
@@ -812,9 +888,10 @@ inline void DockExtension::onMouseEvent(App& app, UINT msg, POINT pt, int delta,
                 leftDown = false;
                 leftOnCat = false;
                 leftDragging = false;
+                leftPollSeenDown = false;
                 if (wasDragging) finishLeftDrag(app, now); else handleCatClick(app, now);
             } else if (leftDown) {
-                leftDown = false; leftOnCat = false; leftDragging = false;
+                leftDown = false; leftOnCat = false; leftDragging = false; leftPollSeenDown = false;
             }
             if (desktopLeftDown) {
                 auto* cc = app.ctrl.get();
@@ -823,6 +900,7 @@ inline void DockExtension::onMouseEvent(App& app, UINT msg, POINT pt, int delta,
                 if (textSelectingLocal) app.textSelecting = false;
                 desktopLeftDown = false; suppressDeskDrag = false; filePushActive = false;
                 resizeTugActive = false; textSelectingLocal = false;
+                leftPollSeenDown = false;
             }
             break;
         }
@@ -833,6 +911,7 @@ inline void DockExtension::onMouseEvent(App& app, UINT msg, POINT pt, int delta,
             rightDown = true;
             rightSpawned = false;
             rightGrabbed = false;
+            rightPollSeenDown = false;
             rightDownOnCat = hitCat(app, pt);
             rightDownAt = now;
             rightDownScr = pt;
@@ -841,6 +920,7 @@ inline void DockExtension::onMouseEvent(App& app, UINT msg, POINT pt, int delta,
         case WM_RBUTTONUP: {
             if (!rightDown) break;
             const double held = now - rightDownAt;
+            rightPollSeenDown = false;
             if (rightSpawned) {
                 releaseRightYarn(app, now);
             } else {
@@ -977,6 +1057,12 @@ inline void DockExtension::setMode(App& app, AppMode mode, double now) {
         homeSet = false;
         homeNorm = {prefs.hasDock ? prefs.dockX : 1.0, prefs.hasDock ? prefs.dockY : 1.0};
         phase = PetPhase::Idle;
+        if (!headless) {
+            pollLeftDown = pollMouseDownLogical(0);
+            pollRightDown = pollMouseDownLogical(1);
+            pollMiddleDown = pollMouseDownLogical(2);
+        }
+        leftPollSeenDown = rightPollSeenDown = false;
         savePrefs(app);
         ensureReady(app, now);
         if (app.msgHwnd) app.inLowPowerTier.store(false, std::memory_order_relaxed);
@@ -987,6 +1073,8 @@ inline void DockExtension::setMode(App& app, AppMode mode, double now) {
         resetTransientState(app);
         stopPollers();
         active = false;
+        pollLeftDown = pollRightDown = pollMiddleDown = false;
+        leftPollSeenDown = rightPollSeenDown = false;
         prefs.mode = AppMode::Follow;
         savePrefs(app);
         app.restoreCursor();
@@ -1086,17 +1174,17 @@ inline void DockExtension::beforeUpdate(App& app, double now, double dtSec) {
         }
     }
 
+    // 最高优先级：左键按住移动猫身（≥4 DIP）先于右键出球/点击/A 类交互
+    if (leftDown && leftOnCat && !leftDragging) beginLeftDragIfMoved(app, now);
+
     // 1) 右键按住满 0.25s -> 出球
-    if (phase == PetPhase::Idle && rightDown && !rightSpawned && now - rightDownAt >= kRightHoldYarnSec * 1000.0) {
-        if (!leftDragging && !move.active && !isSleepState(hasFrame ? frame.state : "idle")) {
+    if (phase == PetPhase::Idle && rightDown && !rightSpawned && !leftDragging && now - rightDownAt >= kRightHoldYarnSec * 1000.0) {
+        if (!move.active && !isSleepState(hasFrame ? frame.state : "idle")) {
             startRightYarn(app, now);
         } else {
             rightDown = false;
         }
     }
-
-    // 猫身左键拖动（≥4 DIP）优先于点击；可在 Idle/OneShot/Busy 下取消当前宿主动作并移动停靠点
-    if (leftDown && leftOnCat && !leftDragging) beginLeftDragIfMoved(app, now);
 
     // 2) 阶段计时/转换
     if (phase == PetPhase::Sleep) {
@@ -1142,7 +1230,8 @@ inline void DockExtension::beforeUpdate(App& app, double now, double dtSec) {
     if (!c) return;
     const bool wantRest = (phase == PetPhase::Idle || phase == PetPhase::Sleep || phase == PetPhase::Waking ||
                            phase == PetPhase::Busy || phase == PetPhase::OneShot);
-    c->setSleepAfter(phase == PetPhase::Idle ? prefs.sleepAfterSec : (phase == PetPhase::Sleep ? prefs.sleepAfterSec : 86400.0));
+    c->setSleepAfter(phase == PetPhase::Idle && !leftDragging ? prefs.sleepAfterSec
+                     : (phase == PetPhase::Sleep ? prefs.sleepAfterSec : 86400.0));
     (void)wantRest;
 
     // 3) 指针/移动驱动
@@ -1239,19 +1328,15 @@ inline void DockExtension::beforeUpdate(App& app, double now, double dtSec) {
 
     c = app.ctrl.get();
     if (!c) return;
+    // 默认允许移动（Move/右键追球/拖动鼠标爪等）；仅原地转向时冻结根位置
+    c->setFrozenRoot(false);
 
     if (!pointerSet) {
+        c->setFrozenRoot(true);
         const double scale = app.sizeVal / 100.0;
-        if (phase == PetPhase::Busy && currentAction < 0 && now < busyOrientUntil && !move.active) {
-            // 进入 Busy 先原地转向工作区中心（椭圆指针逐步转，不移动根位置）
-            const double curYaw = hasFrame ? frame.pose.root.yaw : kDockYawDefault;
-            const Vec2 root = hasFrame ? Vec2{frame.x, frame.y} : homeRoot;
-            const Vec2 cdir{workDip.cx() - root.x, workDip.cy() - root.y};
-            const double targetYaw = std::atan2(cdir.x, cdir.y / kCatDV);
-            const double diff = wrapPi(targetYaw - curYaw);
-            const double maxStep = 6.5 * dtSec;
-            const double step = std::clamp(diff, -maxStep, maxStep);
-            const Vec2 ptr = root + noseOffset(curYaw + step, scale);
+        // 把合成指针送到鼻尖方向（保持原地转向，不移动根位置）；单帧位移 <=140 防跳变。
+        auto pointAlongNose = [&](const Vec2& root, double yaw) {
+            const Vec2 ptr = root + noseOffset(yaw, scale);
             Vec2 last{hasFrame ? frame.hotX : ptr.x, hasFrame ? frame.hotY : ptr.y};
             Vec2 d = ptr - last;
             const double dl = len(d);
@@ -1261,21 +1346,33 @@ inline void DockExtension::beforeUpdate(App& app, double now, double dtSec) {
             } else {
                 c->pointerMove(ptr.x, ptr.y, now);
             }
+        };
+        // 参考 HarnessPetLive：原地平滑转向目标方向（屏幕坐标按椭圆 kCatDV 折算 yaw）。
+        auto aimYaw = [&](const Vec2& root, const Vec2& target, double curYaw, double maxStep) {
+            const double dx = target.x - root.x, dy = target.y - root.y;
+            if (std::hypot(dx, dy) < 6.0) return curYaw;
+            const double targetYaw = std::atan2(dx, dy / kCatDV);
+            const double diff = wrapPi(targetYaw - curYaw);
+            return curYaw + std::clamp(diff, -maxStep, maxStep);
+        };
+        if (phase == PetPhase::Busy && !move.active) {
+            // 忙碌状态：无 Move 时持续原地朝向工作区（屏幕）中心（含 Busy 空档与原地动作期间）
+            const double curYaw = hasFrame ? frame.pose.root.yaw : kDockYawDefault;
+            const Vec2 center{workDip.cx(), workDip.cy()};
+            const double yaw = aimYaw(homeRoot, center, curYaw, 6.5 * dtSec);
+            pointAlongNose(homeRoot, yaw);
         } else if (startleInject && phase == PetPhase::Idle && allowFunNow()) {
             c->pointerMove(startlePoint.x, startlePoint.y, now);
             startleInject = false;
-        } else {
+        } else if (phase == PetPhase::Idle && hasCursor) {
+            // Idle 状态：原地转向真实鼠标位置（只改变朝向，不跟随/不移动停靠点）
             const double curYaw = hasFrame ? frame.pose.root.yaw : kDockYawDefault;
-            const Vec2 ptr = homeRoot + noseOffset(curYaw, scale);
-            Vec2 last{hasFrame ? frame.hotX : ptr.x, hasFrame ? frame.hotY : ptr.y};
-            Vec2 d = ptr - last;
-            const double dl = len(d);
-            if (dl > 140.0) {
-                const Vec2 p2 = last + d * (140.0 / dl);
-                c->pointerMove(p2.x, p2.y, now);
-            } else {
-                c->pointerMove(ptr.x, ptr.y, now);
-            }
+            const double yaw = aimYaw(homeRoot, cursorDip, curYaw, 6.5 * dtSec);
+            pointAlongNose(homeRoot, yaw);
+        } else {
+            // Sleep/Waking/OneShot：保持当前朝向
+            const double curYaw = hasFrame ? frame.pose.root.yaw : kDockYawDefault;
+            pointAlongNose(homeRoot, curYaw);
         }
     }
 

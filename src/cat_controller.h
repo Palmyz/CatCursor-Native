@@ -218,6 +218,19 @@ public:
         sleepAfter_ = clamp(seconds, 0.05, 1e9);
     }
 
+    // Dock extension seam: facing is driven externally (Idle -> mouse, Busy -> screen center).
+    // Disable upstream idle auto-turn-to-rest-yaw so it cannot fight that facing or shift the root.
+    void setExternalFacing(bool enabled) {
+        externalFacing_ = enabled;
+    }
+
+    // Dock extension seam: when the extension is only turning the cat in place (Idle facing mouse,
+    // Busy facing screen center, Sleep/Wake/OneShot), keep t_ pinned so pointer/settle logic cannot
+    // drift the dock root.
+    void setFrozenRoot(bool frozen) {
+        frozenRoot_ = frozen;
+    }
+
     void setFunAnimations(bool enabled) {
         funAnims_ = enabled;
         if (!enabled) {
@@ -678,7 +691,7 @@ public:
         }
 
         if (zA_.has_value() && (D || pA_.name != ClipId::Idle)) zA_.reset();
-        if (zA_.has_value() && !Z_.active && std::hypot(N - t_.x - oA_ * std::sin(q_), O - t_.z - oA_ * std::cos(q_)) < 6.0) {
+        if (!externalFacing_ && zA_.has_value() && !Z_.active && std::hypot(N - t_.x - oA_ * std::sin(q_), O - t_.z - oA_ * std::cos(q_)) < 6.0) {
             double CA = pickRestYaw();
             if (std::fabs(CatPose::wrap(CA - q_)) > 0.05) Z_ = {true, CA, 150.0 / oA_};
             else enterRest(*zA_);
@@ -686,11 +699,11 @@ public:
 
         bool wallPending = (funAnims_ && !kA_ && wallEdge_ != 0 && !wallStretchedThisVisit_ && lV_ >= nextWallStretchMs_);
         bool MA = (pA_.name == ClipId::Idle && !mA_.active && !j_.active && !w_.active && eV_ == 0.0 && nA_ == ClipId::Idle && !zA_.has_value());
-        if (MA && !Z_.active && !isTrick(pA_.name) && !wallPending && XA_ > (uA ? 0.2 : 0.5)) {
+        if (!externalFacing_ && MA && !Z_.active && !isTrick(pA_.name) && !wallPending && XA_ > (uA ? 0.2 : 0.5)) {
             double CA = pickRestYaw();
             if (std::fabs(CatPose::wrap(CA - q_)) > 0.25) Z_ = {true, CA, 95.0 / oA_};
         }
-        if (MA && !Z_.active && tq_.active && tq_.t < 0.5 && std::cos(q_) < 0.45) {
+        if (!externalFacing_ && MA && !Z_.active && tq_.active && tq_.t < 0.5 && std::cos(q_) < 0.45) {
             Z_ = {true, pickRestYaw(), 330.0 / oA_};
         }
         if (Z_.active && (std::fabs(CatPose::wrap(Z_.to - q_)) < 0.03 || j_.active)) Z_.active = false;
@@ -1724,7 +1737,10 @@ private:
         q_ = CatPose::wrap(q_ + V_ * dt);
 
         double aA = t_.x, MA = t_.z;
-        if (Z_.active) {
+        if (frozenRoot_) {
+            w_.active = false;
+            chaseV_ = std::max(720.0 * followMultiplier(), chaseV_ * std::exp(-dt / 0.08));
+        } else if (Z_.active) {
             double x = target.x - oA_ * std::sin(q_) - t_.x;
             double gA = target.z - oA_ * std::cos(q_) - t_.z;
             double d = std::hypot(x, gA); if (d < 1e-9) d = 1.0;
@@ -1763,7 +1779,7 @@ private:
             chaseV_ = std::max(720.0 * followMultiplier(), chaseV_ * std::exp(-dt / 0.08));
         }
 
-        if (!Z_.active && !w_.active) {
+        if (!frozenRoot_ && !Z_.active && !w_.active) {
             S = target.x - t_.x; U = target.z - t_.z;
             m = std::hypot(S, U); if (m < 1e-6) m = 1e-6;
             double x = std::sin(q_), gA = std::cos(q_);
@@ -2116,6 +2132,8 @@ private:
 
     // Playful animation state & cooldowns (zero heap allocation, ~120 bytes total)
     bool funAnims_ = true;
+    bool externalFacing_ = false;
+    bool frozenRoot_ = false;
     double sleepAfter_ = 2.2;
     bool edgePerch_ = false;
     bool idlePlayToggle_ = false;

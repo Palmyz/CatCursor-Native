@@ -31,6 +31,7 @@
 | 2210 | 趴边判定：停靠模式用 `ext.edgePerchWanted(*this)` 替换 nearBottomTaskbar | 停靠点靠近任务栏下沿即趴边（不依赖真实鼠标位置） |
 | 2236 | WallStretch 边缘判定：停靠模式用 `ext.dockWallSide(*this, p)` 覆盖 wallSide | 真实指针在屏幕最左/右外缘停留约 1.25s 触发原版边缘彩蛋（停靠猫原地做动作） |
 | 2360–2369 | 毛线球渲染：`if (!yarnGrabbed && !ext.yarnChaseHeld())` 才自动 grab；`if (yarnGrabbed)` 才 carry | 右键长按/Busy yarn 追球阶段由扩展控制球位置与 grab 时机；跟随模式与原版完全一致 |
+| ~2268 / ~2333 | 停靠模式跳过 80ms 文字/IME 自动淡出检测并复位 `typingActive/textHover/textSelecting/activeIme`；`contextAlpha` 停靠模式固定 255 | 停靠模式不因打字/文本/IME 自动改透明度；仅保留用户全局透明度；跟随模式原样 |
 | 2663 | `App::ensureGuard()` 定义（原 `wWinMain` 内联块抽出） | 供启动（跟随模式）与运行时切到跟随模式复用 |
 | 3073（`runRenderMenu` 末尾） | 一行调用 `cat::dock::renderDockMenuPreviews(...)` 追加 4 张扩展菜单预览（定义在 extension.inl） | 菜单可视化回归；不影响原 5 张预览与返回码 |
 | 4252–4258 | `wWinMain` 参数解析前 `cat::dock::forwardCli(...)` | 转发 `--dock-install/uninstall/hook/status/simulate-busy/self-test/bench`，不干扰上游参数 |
@@ -51,14 +52,16 @@
 | 993–1029 | `buildSubLayout` 新增 `subIdx == 8`（模式 Radio）与 `subIdx == 9`（集成 5 个 Action + 两条分隔线） | 新增子菜单 |
 | 1417–1430 | `isRowActive` 新增 Toggle case 7、Radio 分组 8/9 | 选中态显示 |
 
-## 3. `src/cat_controller.h`（约 20 行，仅公开小入口）
+## 3. `src/cat_controller.h`（约 60 行，仅公开小入口）
 
 | 位置（当前行） | 接缝 | 原因 |
 | --- | --- | --- |
-| 217–220 | `void setSleepAfter(double seconds)` + 成员 `double sleepAfter_ = 2.2` | 把原 `Sit && XA_ > 2.2` 的硬编码改为成员；默认 2.2 保持跟随模式上游行为；停靠模式 Idle 设 60s、Busy/宿主动作设 86400s |
-| 394–401 | `void triggerWallStretch(int side)` | 停靠模式 Busy/special Move 需要指定随机左(-1)/右(+1)外缘并进入 WallStretch（设置 `wallStretchSide_/wallStartX_/wallStretchedThisVisit_` 后调用既有 `trigger(WallStretch)`） |
+| 217–228 | `void setSleepAfter(double seconds)`、`void setExternalFacing(bool)`、`void setFrozenRoot(bool)` + 成员 `sleepAfter_/externalFacing_/frozenRoot_` | 睡眠阈值；停靠模式关闭上游 Idle 自动转 rest yaw；原地转向时冻结根位置防漂移。跟随模式默认 false 保持原版 |
+| 394–401 | `void triggerWallStretch(int side)` | 停靠模式 Busy/special Move 需要指定随机左(-1)/右(+1)外缘并进入 WallStretch |
 | 626 | `XA_ > 2.2` → `XA_ > sleepAfter_` | 使用新成员 |
-| 2119 | `double sleepAfter_ = 2.2;` | 默认值保持原版 |
+| ~686–700 | 3 处 Idle 自动 rest-yaw `Z_` 触发前加 `!externalFacing_` | 防止上游自动转回首选的 rest yaw 与 Idle 朝鼠标 / Busy 朝屏幕中心冲突 |
+| ~1730–1795 | `stepMove` 中 `frozenRoot_` 跳过根位移/Z_ 对位/settle 对位 | 停靠模式原地转向不移动停靠点；Move/右键球/拖动时由扩展临时置 false |
+| ~2120 | 成员默认值 `sleepAfter_=2.2，externalFacing_=false，frozenRoot_=false` | 默认值保持原版 |
 
 ## 4. 根 README
 
@@ -72,7 +75,7 @@
 - `src/dock/behavior.h`：RNG、16 项池与洗牌袋、范围/速度/walk 步态校准/超时公式、目标与圆内曲线采样、睡眠与点击规则。
 - `src/dock/move_driver.h`：四点三次贝塞尔/直线、MovePlan、MoveDriver 状态机。
 - `src/dock/state/{aggregator,opencode_source,qoder_source,dsh_source}.h`、`json.h`、`dsh_plugin.inc`、`util.h`：状态源/安装器/JSON/环境路径（全部 inline 纯头文件）。
-- `src/dock/selftest.h`：`--dock-self-test`（当前 371 项断言）。
+- `src/dock/selftest.h`：`--dock-self-test`（当前 433 项断言，覆盖拖动优先级/朝向/睡眠唤醒/Busy/Move/右键毛线球/状态源）。
 - `src/dock/bench.h`：`--dock-bench`。
 - `.github/workflows/dock-release.yml`、`docs/*`。
 

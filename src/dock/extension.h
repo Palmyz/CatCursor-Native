@@ -115,6 +115,16 @@ struct DockExtension {
     bool hasFrame = false;
     bool prevCtrlCopyDown = false;
     bool prevCtrlPasteDown = false;
+    // Polling fallback for mouse buttons (GetAsyncKeyState) when WH_MOUSE_LL delivers nothing
+    bool pollLeftDown = false;
+    bool pollRightDown = false;
+    bool pollMiddleDown = false;
+    double lastHookBtnAt[3] = {-1e9, -1e9, -1e9};
+    bool pollSynth = false;
+    // 只有本次按住期间确实从 GetAsyncKeyState 观察到过"按下"，才允许用其上升/下降沿补抬起，
+    // 避免某些驱动/注入下 GetAsyncKeyState 恒为 0 时把刚按下的拖动瞬间取消（同上游 dragSeenAsyncDown 思路）。
+    bool leftPollSeenDown = false;
+    bool rightPollSeenDown = false;
     // startle injection (one frame synthetic head poke)
     bool startleInject = false;
     Vec2 startlePoint{};

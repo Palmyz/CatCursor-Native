@@ -16,7 +16,8 @@
 ## 2. 停靠点与拖动
 
 - 默认停靠点：当前主显示器工作区右下角（按 SpriteBox 锚点留边距，不遮任务栏托盘）。
-- 左键按住猫身拖动 ≥4 DIP → 猫跟手移动停靠点（限于当前工作区锚点边界内），松手保存到 `dock_prefs.txt`（归一化 dockX/dockY + dockMonitor）并重建控制器回到 Idle。
+- 左键按住猫身拖动 ≥4 DIP → **最高优先级**打断 Sleep/Waking/Busy/OneShot/Move/右键毛线球（按下即取消右键长按/球），猫跟手移动停靠点（限于当前工作区锚点边界内；拖动期间冻结睡眠/彩蛋），松手保存到 `dock_prefs.txt`（归一化 dockX/dockY + dockMonitor）并重建控制器；随后按实际状态恢复：状态源忙→Busy，空闲→Idle（重计 idle 计时，之后正常自然 Sleep）。
+- 朝向：Idle 原地转向真实鼠标位置；Busy 无 Move 时持续面向工作区/屏幕中心；Move 沿路径，Sleep/Waking/OneShot 保持当前朝向。原地转向冻结根位置，不移动停靠点。
 - 显示器/DPI/尺寸变化后重新计算工作区并按归一化坐标夹紧；不会出屏或裁猫。
 - 猫身命中区域：以猫根位置为中心的水平 ±64×scale、垂直 [-100×scale, +34×scale]。
 
@@ -33,6 +34,7 @@ Busy ──(状态源都空闲且当前动作播完 + 3s 宽限)──▶ Idle
 
 - `funAnimations` 分级：Idle 恢复用户原版设置；Sleep / Waking / Busy / OneShot / Move / 右键毛线球 / 拖动 强制 `false`（只关闭一次，避免取消显式 `trigger` 的彩蛋/WallStretch）。回到 Idle 后恢复用户设置。
 - Idle `setSleepAfter(60s)`；Busy / 宿主动作 `86400s`；Sleep 期间保持。
+- 停靠模式不自动改透明度：打字/文本悬停/文本选择/IME 候选框均不触发淡化（仅用户全局透明度生效）；跟随模式保持上游原样。
 - 自然醒计时只在控制器真正进入 `sleep` 后开始；关闭「睡眠自然醒」不自醒，重新打开后从当前 sleep 继续计时。
 
 ## 4. Idle 原版交互（A 类，原地、不跟随；Busy/Sleep 屏蔽）
@@ -49,7 +51,7 @@ Busy ──(状态源都空闲且当前动作播完 + 3s 宽限)──▶ Idle
 | Ctrl+V | 双爪推纸条 + `pawBoth` | 原版 `onClipboardPaste` |
 | 拖动文件 / 仅推爪模式（YarnMode=Disabled）拖动 | `stretch` 推姿 | `grab(0,0)`；松手 `drop()` |
 | 拖动窗口边框/标题栏缩放 | `stretch` 拔河 | `setResizeTug(true/false)` |
-| 拖动选择文本（文本光标） | 猫身淡化（原版设置） | `textSelecting` |
+| 拖动选择文本（文本光标，仅跟随模式） | 猫身淡化（原版设置） | 停靠模式屏蔽自动淡化 |
 | 猫头快速急戳（真实光标） | 惊吓姿态叠加 | 扩展检测后单帧注入头点，再恢复合成指针（不位移） |
 | 停靠点贴任务栏下沿 | 趴边晃尾 | 停靠点距工作区下边界 ≤32 DIP 且 Idle |
 | 猫停在屏幕左/右外缘 **或** 真实指针停在最左/右外缘约 1.25s | `WallStretch` | 原版猫贴边条件保留 + 停靠模式下真实指针边缘条件；Idle/funAnimations 开；由控制器 wallEdge 计时触发 |

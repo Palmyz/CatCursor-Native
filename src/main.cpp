@@ -2266,7 +2266,8 @@ struct App {
         ctx.restore();
 
         // Low-frequency (80ms) I-beam + zero-hook typing & 3rd-party IME candidate window check
-        if (!selfTest && (now - lastTextPollMs >= 80.0)) {
+        // 停靠模式下猫固定停靠，不因打字/悬停文本/IME 候选框自动改变透明度（仅保留用户全局透明度）
+        if (!selfTest && !ext.isDockMode() && (now - lastTextPollMs >= 80.0)) {
             lastTextPollMs = now;
 
             // Detect keyboard typing without any keyboard hook via GetLastInputInfo vs lastMouseInputTick
@@ -2309,10 +2310,12 @@ struct App {
                 textHoverActive = false;
                 textSelecting = false;
             }
-        } else if (!fadeOnTextSelect) {
+        } else if (!fadeOnTextSelect || ext.isDockMode()) {
             textHoverSinceMs = textLeftSinceMs = 0.0;
             textHoverActive = false;
             textSelecting = false;
+            typingActive = false;
+            activeIme = {};
         }
 
         // Check whether a visible IME candidate box overlaps the cat body in physical screen pixels
@@ -2330,7 +2333,8 @@ struct App {
         }
 
         double maxGlobalAlpha = 255.0 * (std::clamp(opacityPct, 20, 100) / 100.0);
-        double contextAlpha = imeOverlapCat       ? 32.0   // ~12% sheer when overlapping IME candidates
+        double contextAlpha = ext.isDockMode()    ? 255.0  // 停靠模式不自动淡出（打字/文本/IME 均不改变透明度）
+                            : imeOverlapCat       ? 32.0   // ~12% sheer when overlapping IME candidates
                             : (!fadeOnTextSelect) ? 255.0
                             : textSelecting       ? 58.0   // ~23% opacity during active text drag-selection
                             : typingActive        ? 78.0   // ~31% soft translucent while actively typing
