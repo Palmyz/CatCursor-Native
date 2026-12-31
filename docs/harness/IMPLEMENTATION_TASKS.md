@@ -44,14 +44,20 @@
   立即刷新状态
 ```
 
-### 1.2 原版「设置」子菜单内新增一项
+### 1.2 原版「设置」子菜单内新增两组设置
 
 ```
+忙碌移动范围 ▸（Radio 组）
+  ○ 小
+  ● 中（默认）
+  ○ 大
+  ○ 全屏
+
 睡眠自然醒（1–10 分钟随机）  [开关，默认开]
 ```
 
-- 关闭后：Sleep 只有“点击猫身 / Harness 变忙”能唤醒，不再自然醒。
-- 自然醒时长固定为随机 60–600 秒（沿用 CatCursor4Win CC4W-27 的 `sleepSecondsFromUnit`）。
+- **忙碌移动范围**：控制 Busy 曲线移动（以及 Idle 点击猫身随机抽到 Move 时）的目标距离与速度上限，详见 §3.7；存 `busyMoveRange=small|medium|large|fullscreen`，默认 `medium`。
+- **睡眠自然醒**：关闭后 Sleep 只有“点击猫身 / Harness 变忙”能唤醒，不再自然醒；自然醒时长固定为随机 60–600 秒（沿用 CatCursor4Win CC4W-27 的 `sleepSecondsFromUnit`）。
 
 ### 1.3 其他菜单
 
@@ -61,11 +67,13 @@
 
 ### 1.4 实现要点（`tray_menu.h`）
 
-- `CmdIds` 增加 8 个：`modeHarness, modeClassic, qoderInstall, qoderUninstall, dshInstall, dshUninstall, refreshHarness, sleepAutoWake`。
-- `State` 增加：`int appMode = 0`（0=harness，1=classic，供模式 Radio 选中态），`bool sleepAutoWake = true`（供设置 Toggle）。
+- `CmdIds` 增加 12 个：`modeHarness, modeClassic, qoderInstall, qoderUninstall, dshInstall, dshUninstall, refreshHarness, sleepAutoWake, rangeSmall, rangeMedium, rangeLarge, rangeFull`。
+- `State` 增加：`int appMode = 0`（0=harness，1=classic，供模式 Radio 选中态），`bool sleepAutoWake = true`，`int busyMoveRange = 1`（0=小/1=中/2=大/3=全屏，供范围 Radio 选中态）。
 - `buildMainLayout`：在原「设置」之后、「暂停/退出」之前的组内增加「模式」（subIdx=8）、「集成」（subIdx=9）两行（使用已有 IconId 即可）。
 - `buildSubLayout`：新增 `subIdx == 8`（两个 Radio：Harness 停靠 / 经典跟光标）和 `subIdx == 9`（Action 行：qoder 安装/卸载、dsh 安装/卸载、立即刷新状态，可带分隔线）。
-- 原 `subIdx == 4`（设置）里追加 `addToggle(ids_.sleepAutoWake, ..., L"睡眠自然醒（1–10 分钟随机）", L"Auto-Wake from Sleep (1–10 min random)")`；`isRowActive` 增加 sleepAutoWake toggle 分支和 `case 8: return st.appMode == it.val;`。
+- 原 `subIdx == 4`（设置）里追加：
+  - 一个 `忙碌移动范围` 小节（Header + 4 个 Radio：小 0 / 中 1 / 大 2 / 全屏 3，Radio 分组号用独立值如 9；`isRowActive` 增加 `case 9: return st.busyMoveRange == it.val;`）；
+  - `addToggle(ids_.sleepAutoWake, ..., L"睡眠自然醒（1–10 分钟随机）", L"Auto-Wake from Sleep (1–10 min random)")`；`isRowActive` 增加 sleepAutoWake toggle 分支（Toggle `val` 加一个独立值如 7）。
 - `main.cpp::makeTrayCmdIds()` / `getTrayMenuState()` 填充新字段；`handleCommand` 将新命令转交 `HarnessExtension::handleCommand(cmd)`。
 - 模式与自然醒设置都存 `harness_prefs.txt`（见 §7），不改上游 `preferences.txt` 行格式；上游设置仍由上游代码读写。
 - 跑上游 `--self-test` 确认菜单可点击/渲染测试仍通过；如菜单行数/尺寸断言受影响，只做最小适配，不改上游菜单风格。
@@ -211,6 +219,64 @@ Classic 模式全部原样。
 
 > 点击语义对齐 Native `press()` 的“立即打断”语义（不是等播完），仅把出爪换成“取消后随机 Busy 动作”，并把 Move 改为忽略；详见 §8 的源码行为说明。
 
+### 3.7 忙碌移动范围配置（`busyMoveRange`）与速度/距离/动画约束
+
+设置项：`忙碌移动范围` = `小 / 中(默认) / 大 / 全屏`，存 `harness_prefs.txt`（`busyMoveRange=small|medium|large|fullscreen`）。作用于 **Busy Move 动作** 以及 **Idle 点击猫身随机抽到 Move** 时的目标距离与速度；`WallStretch` 例外（见下）。设置即时生效：新的 Move 用新范围，进行中的 Move 按开始时参数完成。
+
+**范围半径 R**（当前停靠显示器的工作区，单位 DIP；`M = min(workW, workH)`）：
+
+| 档位 | R | 1080p（工作区约 1920×1040 DIP）参考 |
+| --- | --- | --- |
+| 小 | `min(260, 0.25*M)` | ≈ 260 DIP（约 1/4 屏高） |
+| 中（默认） | `min(480, 0.45*M)` | ≈ 468 DIP（接近旧 CC4W 默认巡游距离） |
+| 大 | `0.70*M` | ≈ 728 DIP |
+| 全屏 | 不限半径；目标可落在整个工作区内（仍受猫锚点边界/任务栏避让夹紧） | 任意可达点，最大约半对角线~工作区对角 |
+
+**各 Move 类型的目标距离与速度上限**（`L` = 实际曲线弧长；沿用旧项目 `V = clamp(L/2, minV, cap)`、`T = L/(0.783*V)` 与非对称加减速曲线 CC4W-35）：
+
+| 类型 | 目标距离（DIP，当前范围内） | 巡航速度 V（DIP/s） | 全屏档特别约束 |
+| --- | --- | --- | --- |
+| `walk` | `[min(0.55R,260), min(R,420)]`，上限 420 | 110–140（旧上限，不随档位提高） | 只走短途（≤420），避免慢走到天荒地老/步频超限 |
+| `run` | `[0.6R, R]` | `clamp(L/2, 205, capRun)`；capRun：小 230 / 中 230 / 大 320 / 全屏 440 | 下限 205 确保真正进入 Native Run 步态（runOn=185）；上限 440 留步频余量 |
+| `roll` | `[0.55R, min(R,720)]` | `clamp(L/2, 160, capRoll)`；capRoll：230 / 230 / 260 / 280 | 距离封顶 720，防全屏滚太久；`scroll` 强度沿 leg 归一化，到点前 0.35s 停止输入收尾 |
+| `yarn` | `[0.6R, min(R,640)]`（前方扇区） | 同 run 上限/下限；追逐代理按曲线连续推进 | 球点 300–640 随机；追到 `grab` 抱 1.2–1.8s → `drop` 淡出 0.95s；全屏单次 Move 超时放宽到 14s |
+| `PounceWiggle` | `[0.6R, R]`（足够远，避免 Native 近距离取消阈值 <85 world 导致不冲） | 蓄力 0.68s；冲刺段用 run cap，最低 230 | 目标需在摇完屁股后仍距猫足够远；播完 `startDash` 接奔跑去目标 |
+| `WallStretch` | **不受 R 限制**：始终去当前显示器最近的左/右外侧边缘（停靠已贴边则原地） | 去程/回程用 run 公式（最低 205，cap 用当前档位 capRun） | 4.6s 动作；回程直线，若距离 >500 用 run 回 |
+
+**全屏档目标选取**：在停靠显示器工作区（扣掉猫身锚点边界）内随机取点，目标距停靠点至少约工作区对角线的 25%（保证确实“全屏巡游”），垂直/水平方向均可；三次贝塞尔控制点夹在工作区内（工作区是凸集，整条曲线不出屏）；目标过近或过远于方向参考锥（旧项目 ±40°/±75°/全向）时按旧规则退化/放宽。
+
+**回程规则（回程直线，防远距离走/滚太慢）**：
+
+- 直线回程距离 `Lret`：
+  - `Lret > 500 DIP` → 回程固定用 **run**（按当前档位 run 速度/上限）；不允许 walk/roll 横跨全屏；
+  - `Lret ≤ 500 DIP` → 按旧项目随机在 `walk / run / roll` 中选回程（`yarn` 回程走直线，`PounceWiggle` 回程按 walk/run 随机，`WallStretch` 回程走 run 或 walk）。
+- 回程终点用停靠点 + 实际鼻尖偏移补偿（沿用旧 CC4W-34 修法）；到达判定 ≤2 DIP 或停稳 0.12s；超时/残余 >2 DIP 用重建控制器锚定回停靠点（无跳变）。
+
+**动画/步态安全约束（必须实测校准）**：
+
+- Native 步态阈值：`TUNE_WALK_ON=20`、`TUNE_RUN_ON=185`、`TUNE_RUN_OFF=130`、`TUNE_JUMP_PX=150`。
+- Walk 步态步频上限约 `rq_≈173`（stride 40 × ease 2.4 × 1.8）；Run 步频上限约 `rq_≈522`（stride 100 × ease 2.9 × 1.8）。因此 walk 巡航 ≤140、run 巡航 ≤440 不会出现明显滑步；**不要再提高上限 >460**（除非同时改 Native 步态 cadence，会触碰动画内核，不建议）。
+- 合成指针必须每帧连续推进（`V*dt`）：60Hz 下 440 DIP/s ≈ 7.3 DIP/帧，30Hz 下 ≈ 14.5 DIP/帧，远小于 150 的 jump 阈值；**绝不能直接把目标点/远点传给 `pointerMove`**（会触发 `jumped` / dash、位置瞬移和步态重置）。按曲线弧长查表推进代理点（旧项目 25 点/24 段折线二分查表即可）。
+- 加速曲线沿用 CC4W-35：起步 `0.58V`、前 30% 平滑加速、35% 巡航、后 35% 减速到 `0.12V`；run 最低 205 起步速度约 119，几帧内超过 185 进入 Run（`--harness-self-test` 探针需检查 run 段 `state=="run"`；若 Native 阈值下进不去，可微调下限到 215–230 并记录）。
+- Roll：按 leg 进度驱动 `scroll()`，强度映射沿用旧项目（缓入→保持→提前 0.35s 停止），全屏长距离不加大滚动速率上限，只延长 leg 时间；且目标距离已封顶 720 DIP。
+- 动作超时：Move 单次总时限一般 15s，全屏最长 20s（yarn 14s）；任一步超时强制结束并锚定回停靠点 + 复位控制器，避免 Busy 洗牌卡死。
+- 多显示器/DPI：R 与所有距离都按停靠显示器工作区的 **DIP** 计算；DPI/显示器变化后停靠点先夹紧再重算 R；拖动停靠点后（Idle 时）立即按新停靠点计算。
+
+**自测/探针必须覆盖**：
+
+- 四档范围 × 各 Move 类型：目标在工作区内、距离区间、速度/时长公式符合上表（含 cap 与 205/140 下限）；
+- 任意帧合成指针位移远小于 150、位置无瞬移；run 段确实处于 `run` 步态、没有 idle 滑步；roll 动作与位移同步收尾；
+- `Lret > 500` 时回程必为 run；WallStretch 不受 R 限制且总能到达最近边缘；回程最终回到 home（误差 ≤2 DIP）；
+- 1080p/150% DPI 等至少两种 DPI 下边界夹紧正确；全屏档最大往返时长在预算内（约 ≤15–20s/次）。
+
+### 3.8 Idle 状态动作一览（停靠模式，Harness 空闲且无宿主动作）
+
+- **常态自动**：`Idle`（站姿待机 4.0s 循环）→ 安静约 1s 自动 `Sit`（坐姿 4.0s 循环）→ 安静满 60s 自动 `LieDown`（2.1s）→ `Sleep`（进入 C 类）。
+- **A 类原版交互（原地）**：桌面左键→`pawLeft`、右键→`pawRight`、中键→`pawBoth`；左键 650ms 三连击→`meow`；系统忙光标→`loading`（4s 后落 sit）；复制/粘贴→纸条叠加（粘贴附 `pawBoth`）；拖文件/仅推爪→`stretch` 推姿；拖窗口边框→`stretch` 拔河；猫头急戳→惊吓姿态；任务栏边缘→趴边晃尾；屏幕左/右边缘停留约 1.25s→`WallStretch`（边缘条件满足时）。
+- **原版 Idle 自动彩蛋**（用户开启「趣味互动彩蛋」时）：`Sit` 超过 1.45s 且冷却 20s 到点→`GroomPaw`/`TailChase` 交替；完整 Wake 结束且去 Idle→`BigStretch` 1.05s；`WallStretch` 见上；`HeadShake` 需长 Run 结束（Idle 正常不跟光标，仅点击随机/Classic 可能触发）；`PounceWiggle` 原版需光标跳远（停靠 Idle 通常不触发，Classic 保留）。
+- **猫身左键单击**：从 Busy 池（16 项）随机播一个一次性动作（含 Move 6 与原地 10）；不改变 Harness 状态，播完回 Idle。**猫身左键拖动**：移动停靠点。
+- **不包含**：没有 Idle 点击随机池（`idle/sit/stretch/meow` 不作为点击随机池）；`stretch`/`meow` 仅原版交互触发；音量键 meow 不接入；左键拖空白处出毛线球不启用（毛线球只由 Busy/点击随机抽到的 `yarn` Move 执行）。
+
 ---
 
 ## 4. Harness 状态与外部集成（移植来源：CatCursor4Win）
@@ -238,7 +304,7 @@ Classic 模式全部原样。
 ```
 src/harness/
 ├─ extension.h / extension.inl   HarnessExtension 总入口：生命周期、模式、tap/seams、事件路由
-├─ prefs.h                       harness_prefs.txt 读写 + HKCU 备份；mode / sleepAutoWake / dock / sources 等
+├─ prefs.h                       harness_prefs.txt 读写 + HKCU 备份；mode / sleepAutoWake / busyMoveRange / dock / sources 等
 ├─ dock.h                        停靠点模型：默认右下、工作区夹紧、拖动、多显示器/DPI、持久化
 ├─ behavior.h                    纯状态机：Idle/Busy/Sleep、Busy 洗牌袋(16)、点击规则、自然醒计时、真实时钟/随机数可注入
 ├─ driver.h                      CatController 适配层：原版交互('press'/'scroll'/'meow'/clipboard...)、trigger 执行器、resting/超时判定、Sync 保持 funAnims
@@ -291,6 +357,7 @@ src/harness/
 version=1
 mode=harness                # harness | classic
 sleepAutoWake=1             # 0/1，菜单“睡眠自然醒”开关
+busyMoveRange=medium        # small | medium(默认) | large | fullscreen，菜单“忙碌移动范围”
 # 内部默认（不暴露菜单，可在测试/调试时手工改文件）
 sleepAfterSec=60
 sleepWakeMinSec=60
@@ -356,9 +423,9 @@ dockY=...
 
 ### H1 — 菜单接入（复用上游 `LiquidGlassMenu`）
 
-- **目标**：只增加「模式」「集成」「睡眠自然醒」三类入口；其他原版菜单不变。
+- **目标**：只增加「模式」「集成」两个主菜单子菜单，以及原版设置里的「忙碌移动范围（小/中/大/全屏）」「睡眠自然醒」两项；其他原版菜单不变。
 - **修改**：`src/tray_menu.h`、`src/main.cpp` 的 `makeTrayCmdIds/getTrayMenuState/handleCommand`、`src/harness/prefs.h`、`menu_bridge.h`。
-- **验收**：上游 `--render-menu` / `--self-test` 菜单部分通过；中英文标签正确；点击模式可实时切换并持久化；自然醒开关持久化且控制 Sleep 自然醒；集成四个安装/卸载和刷新命令有实际动作（H5 完成前可调用 stub 并输出日志/返回）。
+- **验收**：上游 `--render-menu` / `--self-test` 菜单部分通过；中英文标签正确；点击模式可实时切换并持久化；忙碌移动范围四档 Radio 默认“中”、持久化且传入 MoveDriver；自然醒开关持久化且控制 Sleep 自然醒；集成四个安装/卸载和刷新命令有实际动作（H5 完成前可调用 stub 并输出日志/返回）。
 
 ### H2 — A 类原版交互 + 猫身点击规则 + Idle/Sleep 状态机
 
@@ -378,8 +445,8 @@ dockY=...
 
 - **目标**：实现 `walk / run / roll / yarn / PounceWiggle / WallStretch` 的 Move 驱动与回停靠，并接入 Busy 池与点击随机。
 - **修改**：`src/harness/move_driver.h`、`driver.h`、`behavior.h`、`src/cat_controller.h`（若需 WallStretch 方向入口）、`selftest.h`。
-- **规格**：§3.2；参考旧项目 `pet_behavior.h` 的 `moveActionNames / moveCruiseSpeedForLength / moveLegDuration / bezierProgressFactor / sleepSecondsFromUnit` 与 `app_behavior.cpp` 的 Beziers/`pickRoamTarget`/`pickYarnTarget`/`advanceHostLeg` 等；在 Native 上用合成指针 + `cat_controller` 现有 follow/`scroll`/`grab/drop` 实现，不复制动画内核；每个 Move 结束位置回到 `home`（必要时重建控制器复位）；WallStretch：先走到最近左右屏边缘（贴边）→触发 4.6s → 直线走回；`PounceWiggle`：0.68s 蓄力+冲刺去目标→直线归位。`yarn` 复用现有 `YarnBall` + 毛线球窗口渲染（见 `main.cpp::renderFrame` 毛线球绘制逻辑，需让扩展驱动其显示/物理/淡出）。
-- **验收**：`--harness-self-test` 用模拟指针/状态验证 Move 状态机、曲线长度/速度、单帧位移有界、不瞬移、归位误差、`wallStretch` 方向与结束、`PounceWiggle` 后接跑、`yarn` 不中断；手动 `--harness-simulate-busy 1` 验证 6 项画面自然且均回到停靠点；Busy 16 项完整洗牌循环运行 2–3 分钟无卡死。
+- **规格**：§3.2 + §3.7（四档移动范围 `busyMoveRange` 的 R/目标距离/速度上限/回程规则/步态安全约束）；参考旧项目 `pet_behavior.h` 的 `moveActionNames / moveCruiseSpeedForLength / moveLegDuration / bezierProgressFactor / sleepSecondsFromUnit` 与 `app_behavior.cpp` 的 Beziers/`pickRoamTarget`/`pickYarnTarget`/`advanceHostLeg` 等；在 Native 上用合成指针 + `cat_controller` 现有 follow/`scroll`/`grab/drop` 实现，不复制动画内核；每个 Move 结束位置回到 `home`（必要时重建控制器复位）；WallStretch：先走到最近左右屏边缘（贴边）→触发 4.6s → 直线走回；`PounceWiggle`：0.68s 蓄力+冲刺去目标→直线归位。`yarn` 复用现有 `YarnBall` + 毛线球窗口渲染（见 `main.cpp::renderFrame` 毛线球绘制逻辑，需让扩展驱动其显示/物理/淡出）。
+- **验收**：`--harness-self-test` 用模拟指针/状态验证 Move 状态机、曲线长度/速度、四档范围的 R 与目标距离/速度 cap/回程策略（含 `Lret > 500 → run`、walk/roll 距离封顶、全屏目标在 work area 内）、单帧位移有界（<150 且无瞬移）、run 段真实处于 `run` 步态、不滑步、归位误差、`wallStretch` 不受 R 限制且方向/结束正确、`PounceWiggle` 后接跑、`yarn` 不中断；多 DPI/显示器下边界夹紧；手动 `--harness-simulate-busy 1` 逐档验证 6 项画面自然且均回到停靠点；Busy 16 项完整洗牌循环运行 2–3 分钟无卡死。若实测 run 步态阈值/上限有偏差，调整速度下限/上限并同步更新 §3.7 文档。
 
 ### H5 — Harness 聚合、安装器与后台轮询
 
