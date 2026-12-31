@@ -213,6 +213,11 @@ public:
         if (w_.active) startDash();
     }
 
+    // Dock extension seam: long-idle threshold before Sit -> LieDown (upstream default 2.2s).
+    void setSleepAfter(double seconds) {
+        sleepAfter_ = clamp(seconds, 0.05, 1e9);
+    }
+
     void setFunAnimations(bool enabled) {
         funAnims_ = enabled;
         if (!enabled) {
@@ -383,6 +388,15 @@ public:
             mA_.on = false;
             mA_.tug = false;
         }
+    }
+
+    // Dock extension seam: explicitly run WallStretch toward the chosen outer edge (side<0 left, else right).
+    void triggerWallStretch(int side) {
+        wallStretchSide_ = (side < 0) ? -1 : 1;
+        lastWallSide_ = wallStretchSide_;
+        wallStartX_ = t_.x;
+        wallStretchedThisVisit_ = true;
+        trigger(ClipId::WallStretch);
     }
 
     // Trigger clip for self-test / demo
@@ -609,7 +623,7 @@ public:
                 nextIdlePlayMs_ = lV_ + 20000.0;
                 idlePlayToggle_ = !idlePlayToggle_;
                 switchState(idlePlayToggle_ ? ClipId::GroomPaw : ClipId::TailChase, 0.22);
-            } else if (pA_.name == ClipId::Sit && XA_ > 2.2) {
+            } else if (pA_.name == ClipId::Sit && XA_ > sleepAfter_) {
                 switchState(ClipId::LieDown, 0.12, sitAt_);
             }
         } else if (pA_.name == ClipId::Loading) {
@@ -2102,6 +2116,7 @@ private:
 
     // Playful animation state & cooldowns (zero heap allocation, ~120 bytes total)
     bool funAnims_ = true;
+    double sleepAfter_ = 2.2;
     bool edgePerch_ = false;
     bool idlePlayToggle_ = false;
     int wallEdge_ = 0, wallStretchSide_ = -1, lastWallSide_ = 0;

@@ -49,6 +49,10 @@ public:
         bool userPaused = false;
         bool autoPaused = false;
         double liveFps = 0.0;
+        // Dock extension (dock-core): mode / auto-wake / busy move range
+        int appMode = 0;           // 0=dock (default), 1=follow
+        bool sleepAutoWake = true; // 1-10 min random auto wake from Sleep
+        int busyMoveRange = 1;     // 0=small, 1=medium (default), 2=large, 3=fullscreen
     };
 
     using ActionCallback      = std::function<void(UINT cmdId, bool closeAfter)>;
@@ -68,6 +72,11 @@ public:
         UINT autoFs, funAnims, pawPads, pawprints, textFade, hideCapture, autoStart;
         UINT checkUpdates;
         UINT togglePause, exitApp;
+        // Dock extension commands (dock-core)
+        UINT modeDock, modeFollow;
+        UINT qoderInstall, qoderUninstall, dshInstall, dshUninstall, refreshStatus;
+        UINT sleepAutoWake;
+        UINT rangeSmall, rangeMedium, rangeLarge, rangeFull;
     };
 
     ~LiquidGlassMenu() { close(); }
@@ -869,6 +878,9 @@ private:
         // Group 2: Two clean grouped 2-level submenus (zero awkward 3-level aiming!)
         addRow(RowKind::Submenu, IconId::Interact, 0, 0, 3, false, L"互动与跟随", L"Behavior & Follow");
         addRow(RowKind::Submenu, IconId::Settings, 0, 0, 4, false, L"设置",       L"Settings");
+        // Dock extension: Mode + Integrations (inserted before Pause/Exit)
+        addRow(RowKind::Submenu, IconId::Interact, 0, 0, 8, false, L"模式",       L"Mode");
+        addRow(RowKind::Submenu, IconId::Settings, 0, 0, 9, false, L"集成",       L"Integrations");
 
         addDiv();
 
@@ -927,7 +939,7 @@ private:
 
         if (subIdx == 4) {
             // Grouped submenu: Settings (Frame Rate Cap + 6 toggles + Language + Check for Updates)
-            double wDip = isEnglish ? 236.0 : 210.0;
+            double wDip = isEnglish ? 300.0 : 264.0;
             double itemX = ox + PAD_H;
             double itemW = wDip - PAD_H * 2.0;
             auto addHdr = [&](const wchar_t* zh, const wchar_t* en) {
@@ -960,6 +972,13 @@ private:
             addToggle(ids_.hideCapture, 3, L"截图/录屏时隐藏",       L"Hide from Screen Capture");
             addToggle(ids_.autoStart,   4, L"开机自启动",            L"Launch at Startup");
             addDiv();
+            addHdr(L"停靠模式", L"Dock Mode");
+            addRadio(ids_.rangeSmall,  0, 9, L"忙碌移动范围：小",     L"Busy Move Range: Small");
+            addRadio(ids_.rangeMedium, 1, 9, L"忙碌移动范围：中（默认）", L"Busy Move Range: Medium (Default)");
+            addRadio(ids_.rangeLarge,  2, 9, L"忙碌移动范围：大",     L"Busy Move Range: Large");
+            addRadio(ids_.rangeFull,   3, 9, L"忙碌移动范围：全屏",   L"Busy Move Range: Fullscreen");
+            addToggle(ids_.sleepAutoWake, 7, L"睡眠自然醒（1–10 分钟随机）", L"Auto-Wake from Sleep (1–10 min random)");
+            addDiv();
             addHdr(L"语言 / Language", L"Language / 语言");
             addRadio(ids_.langAuto, 0, 5, L"跟随系统", L"Auto (System)");
             addRadio(ids_.langZh,   1, 5, L"简体中文", L"简体中文");
@@ -967,6 +986,45 @@ private:
             addDiv();
             subItems_.push_back({itemX, y, itemW, ROW_H, RowKind::Action, IconId::None, ids_.checkUpdates, 2, -1, true, L"", L""});
             y += ROW_H;
+            finishSub(wDip);
+            return;
+        }
+
+        if (subIdx == 8) {
+            // Dock extension: Mode (Dock default / Follow cursor)
+            double wDip = isEnglish ? 196.0 : 164.0;
+            double itemX = ox + PAD_H;
+            double itemW = wDip - PAD_H * 2.0;
+            auto addRadio = [&](UINT cmd, int val, int grp, const wchar_t* zh, const wchar_t* en) {
+                subItems_.push_back({itemX, y, itemW, ROW_H, RowKind::Radio, IconId::None, cmd, val, grp, true, zh, en});
+                y += ROW_H;
+            };
+            addRadio(ids_.modeDock,   0, 8, L"停靠模式（默认）", L"Dock Mode (Default)");
+            addRadio(ids_.modeFollow, 1, 8, L"跟随光标",       L"Follow Cursor");
+            finishSub(wDip);
+            return;
+        }
+
+        if (subIdx == 9) {
+            // Dock extension: Integrations (qoder hook / dsh plugin / refresh)
+            double wDip = isEnglish ? 232.0 : 188.0;
+            double itemX = ox + PAD_H;
+            double itemW = wDip - PAD_H * 2.0;
+            auto addAction = [&](UINT cmd, const wchar_t* zh, const wchar_t* en) {
+                subItems_.push_back({itemX, y, itemW, ROW_H, RowKind::Action, IconId::None, cmd, 10, -1, true, zh, en});
+                y += ROW_H;
+            };
+            auto addDiv = [&]() {
+                subDividers_.push_back(y + 4.0);
+                y += 9.0;
+            };
+            addAction(ids_.qoderInstall,   L"安装 qoder hook",   L"Install qoder Hook");
+            addAction(ids_.qoderUninstall, L"卸载 qoder hook",   L"Uninstall qoder Hook");
+            addDiv();
+            addAction(ids_.dshInstall,     L"安装 dsh 插件",     L"Install dsh Plugin");
+            addAction(ids_.dshUninstall,   L"卸载 dsh 插件",     L"Uninstall dsh Plugin");
+            addDiv();
+            addAction(ids_.refreshStatus,  L"立即刷新状态",       L"Refresh Status Now");
             finishSub(wDip);
             return;
         }
@@ -1356,6 +1414,7 @@ private:
                 case 4: return st.autoStart;
                 case 5: return st.showPawprints;
                 case 6: return st.showPawPads;
+                case 7: return st.sleepAutoWake;
             }
         } else if (it.kind == RowKind::Radio) {
             switch (it.subIdx) {
@@ -1367,6 +1426,8 @@ private:
                 case 5: return st.langMode == it.val;
                 case 6: return st.opacityPct == it.val;
                 case 7: return st.followSpeed == it.val;
+                case 8: return st.appMode == it.val;
+                case 9: return st.busyMoveRange == it.val;
             }
         }
         return false;

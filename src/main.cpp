@@ -19,6 +19,7 @@
 #include "yarn.h"
 #include "laser.h"
 #include "tray_menu.h"
+#include "dock/extension.h"
 
 #include <algorithm>
 #include <atomic>
@@ -79,6 +80,19 @@ constexpr UINT IDM_FOLLOW_CLASSIC    = 1053;
 constexpr UINT IDM_CHECK_UPDATES     = 1055;
 constexpr UINT IDM_TOGGLE            = 1020;
 constexpr UINT IDM_EXIT              = 1021;
+// Dock extension menu commands (dock-core)
+constexpr UINT IDM_MODE_DOCK         = 1060;
+constexpr UINT IDM_MODE_FOLLOW       = 1061;
+constexpr UINT IDM_QODER_INSTALL     = 1062;
+constexpr UINT IDM_QODER_UNINSTALL   = 1063;
+constexpr UINT IDM_DSH_INSTALL       = 1064;
+constexpr UINT IDM_DSH_UNINSTALL     = 1065;
+constexpr UINT IDM_REFRESH_STATUS     = 1066;
+constexpr UINT IDM_SLEEP_AUTO_WAKE   = 1067;
+constexpr UINT IDM_RANK_SMALL        = 1068;
+constexpr UINT IDM_RANK_MEDIUM       = 1069;
+constexpr UINT IDM_RANK_LARGE        = 1070;
+constexpr UINT IDM_RANK_FULL         = 1071;
 
 // Win10 2004+ / Win11 display affinity flag: completely invisible to screenshots & screen capture (no black box)
 constexpr DWORD kWdaNone               = 0x00000000u;
@@ -777,6 +791,8 @@ UpdateCheckOutcome queryLatestReleaseWinHttp() {
     return out;
 }
 
+} // namespace
+
 struct App* g_app = nullptr;
 
 struct App {
@@ -814,6 +830,9 @@ struct App {
     cat::CatRig rig;
     std::unique_ptr<cat::CatController> ctrl;
     cat::YarnBall yarn;
+
+    // Dock extension (dock-core): all heavy logic lives in src/dock/
+    cat::dock::DockExtension ext;
 
     MouseRing mouseRing;
 
@@ -1258,6 +1277,7 @@ struct App {
     }
 
     bool applyCursor(bool hidden, bool fullSync = true) {
+        if (ext.isDockMode()) return true; // 停靠模式永不替换/隐藏系统光标
         if (selfTest) return true;
         if (cursorStyle == cat::CursorStyle::SystemNative) {
             restoreCursor();
@@ -1383,7 +1403,11 @@ struct App {
             IDM_LANG_AUTO, IDM_LANG_ZH, IDM_LANG_EN,
             IDM_AUTO_FS, IDM_FUN_ANIMS, IDM_PAW_PADS, IDM_PAWPRINTS, IDM_TEXT_FADE, IDM_HIDE_CAPTURE, IDM_AUTOSTART,
             IDM_CHECK_UPDATES,
-            IDM_TOGGLE, IDM_EXIT
+            IDM_TOGGLE, IDM_EXIT,
+            IDM_MODE_DOCK, IDM_MODE_FOLLOW,
+            IDM_QODER_INSTALL, IDM_QODER_UNINSTALL, IDM_DSH_INSTALL, IDM_DSH_UNINSTALL, IDM_REFRESH_STATUS,
+            IDM_SLEEP_AUTO_WAKE,
+            IDM_RANK_SMALL, IDM_RANK_MEDIUM, IDM_RANK_LARGE, IDM_RANK_FULL
         };
     }
 
@@ -1407,6 +1431,9 @@ struct App {
         st.autoStart = isAutoStartEnabled();
         st.userPaused = userPaused;
         st.autoPaused = autoPaused;
+        st.appMode = ext.appModeIndex();
+        st.sleepAutoWake = ext.sleepAutoWakeSetting();
+        st.busyMoveRange = ext.busyMoveRangeIndex();
         return st;
     }
 
@@ -1498,7 +1525,7 @@ struct App {
                 break;
             case IDM_FUN_ANIMS:
                 funAnimations = !funAnimations;
-                if (ctrl) ctrl->setFunAnimations(funAnimations);
+                ext.applyFunAnimations(*this, ctrl.get(), funAnimations);
                 savePrefs();
                 redrawNow = true;
                 break;
@@ -1538,6 +1565,23 @@ struct App {
             case IDM_CHECK_UPDATES:
                 triggerUpdateCheck();
                 break;
+            case IDM_MODE_DOCK:
+                ext.setMode(*this, cat::dock::AppMode::Dock, nowMs());
+                redrawNow = true;
+                break;
+            case IDM_MODE_FOLLOW:
+                ext.setMode(*this, cat::dock::AppMode::Follow, nowMs());
+                break;
+            case IDM_QODER_INSTALL:   ext.installQoder(*this, true); break;
+            case IDM_QODER_UNINSTALL: ext.installQoder(*this, false); break;
+            case IDM_DSH_INSTALL:     ext.installDsh(*this, true); break;
+            case IDM_DSH_UNINSTALL:   ext.installDsh(*this, false); break;
+            case IDM_REFRESH_STATUS:  ext.refreshStatus(*this, true); break;
+            case IDM_SLEEP_AUTO_WAKE: ext.toggleSleepAutoWake(*this); break;
+            case IDM_RANK_SMALL:      ext.setBusyMoveRange(*this, cat::dock::MoveRange::Small); break;
+            case IDM_RANK_MEDIUM:     ext.setBusyMoveRange(*this, cat::dock::MoveRange::Medium); break;
+            case IDM_RANK_LARGE:      ext.setBusyMoveRange(*this, cat::dock::MoveRange::Large); break;
+            case IDM_RANK_FULL:       ext.setBusyMoveRange(*this, cat::dock::MoveRange::Fullscreen); break;
             case IDM_TOGGLE:      togglePause(); break;
             case IDM_EXIT:        DestroyWindow(msgHwnd); break;
         }
@@ -1667,6 +1711,10 @@ struct App {
     }
 
     bool updateMonitorFor(POINT pt, bool forceRefresh = false) {
+        if (ext.isDockMode()) {
+            POINT forced{};
+            if (ext.preferMonitorPoint(*this, pt, forced)) pt = forced;
+        }
         HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
         bool ptOutsideCached = (curMon != nullptr) &&
                                (pt.x < monRect.left || pt.x >= monRect.right ||
@@ -1933,6 +1981,11 @@ struct App {
                     trayMenu.close();
                 }
             }
+            if (ext.isDockMode()) {
+                ext.onMouseEvent(*this, ev.msg, ev.pt, ev.delta, now);
+                woke = true;
+                continue;
+            }
             woke = true;
             updateMonitorFor(ev.pt);
             double dipX = (ev.pt.x - monRect.left) / dpiScale;
@@ -1983,6 +2036,7 @@ struct App {
     }
 
     void pollPointer(POINT pt, double now) {
+        if (ext.isDockMode()) { ext.pollPointer(*this, pt, now); return; }
         bool asyncDown = queryPrimaryMouseDown();
         bool risingEdge = asyncDown && !prevAsyncPrimaryDown;
         prevAsyncPrimaryDown = asyncDown;
@@ -2127,7 +2181,7 @@ struct App {
         lastTickMs = now;
 
         ctrl->setScale(sizeVal / 100.0);
-        ctrl->setFunAnimations(funAnimations);
+        ext.applyFunAnimations(*this, ctrl.get(), funAnimations);
 
         // 1) Low-frequency (250ms) OS busy cursor check -> seated Loading spinner (zero overhead)
         if (!selfTest && funAnimations && (now - lastBusyPollMs >= 250.0)) {
@@ -2144,12 +2198,16 @@ struct App {
             ctrl->setSystemLoading(false);
         }
 
+        if (ext.isDockMode()) ext.beforeUpdate(*this, now, dt);
+        if (!ctrl) return;
         const auto& p = ctrl->update(dt, now);
+        if (ext.isDockMode()) ext.afterUpdate(*this, p, now, dt);
 
         // 7) Zero-API taskbar edge perch check: if cursor rests near the bottom taskbar edge, dangle tail!
         if (!selfTest && funAnimations && (monRect.bottom - workRect.bottom) >= 16) {
             double workBottomDip = static_cast<double>(workRect.bottom - monRect.top) / dpiScale;
             bool nearBottomTaskbar = (std::fabs(p.hotY - workBottomDip) <= 55.0) && (p.hotY <= workBottomDip + 22.0);
+            if (ext.isDockMode()) nearBottomTaskbar = ext.edgePerchWanted(*this);
             ctrl->setEdgePerch(nearBottomTaskbar);
         } else if (!selfTest) {
             ctrl->setEdgePerch(false);
@@ -2175,6 +2233,7 @@ struct App {
                     }
                 }
             }
+            if (ext.isDockMode()) wallSide = ext.dockWallSide(*this, p);
             ctrl->setWallEdge(wallSide);
         } else if (!selfTest) {
             ctrl->setWallEdge(0);
@@ -2298,18 +2357,20 @@ struct App {
         // Yarn ball window (only allocated & shown while dragging or fading out)
         if (yarnActive) {
             if (yarnHeld) {
-                if (!yarnGrabbed) yarnGrabbed = ctrl->grab(yarn.r * 1.45 / p.scale, yarn.r * cat::YarnBall::CE);
-                yarnGripTime += dt;
-                double g = p.grip.valid ? p.grip.g : 0.0;
-                double angle = p.pose.root.yaw;
-                double hx = p.hotX, hy = p.hotY + yarn.r * cat::YarnBall::CE;
-                double gx = p.grip.valid ? p.grip.x : 0.0;
-                double gy = p.grip.valid ? p.grip.y : 0.0;
-                double tx = hx + g * (gx + std::sin(angle) * yarn.r * 0.85 - hx);
-                double ty = hy + g * (gy + std::cos(angle) * yarn.r * 0.85 * cat::YarnBall::SE - hy);
-                double blend = std::max(1.0 - std::exp(-dt / 0.035), std::min(1.0, yarnGripTime / 0.3));
-                yarn.carry(yarn.x + (tx - yarn.x) * blend,
-                           yarn.z + (ty / cat::YarnBall::SE - yarn.z) * blend, dt);
+                if (!yarnGrabbed && !ext.yarnChaseHeld()) yarnGrabbed = ctrl->grab(yarn.r * 1.45 / p.scale, yarn.r * cat::YarnBall::CE);
+                if (yarnGrabbed) {
+                    yarnGripTime += dt;
+                    double g = p.grip.valid ? p.grip.g : 0.0;
+                    double angle = p.pose.root.yaw;
+                    double hx = p.hotX, hy = p.hotY + yarn.r * cat::YarnBall::CE;
+                    double gx = p.grip.valid ? p.grip.x : 0.0;
+                    double gy = p.grip.valid ? p.grip.y : 0.0;
+                    double tx = hx + g * (gx + std::sin(angle) * yarn.r * 0.85 - hx);
+                    double ty = hy + g * (gy + std::cos(angle) * yarn.r * 0.85 * cat::YarnBall::SE - hy);
+                    double blend = std::max(1.0 - std::exp(-dt / 0.035), std::min(1.0, yarnGripTime / 0.3));
+                    yarn.carry(yarn.x + (tx - yarn.x) * blend,
+                               yarn.z + (ty / cat::YarnBall::SE - yarn.z) * blend, dt);
+                }
             } else if (now - yarnReleasedMs >= 900.0) {
                 yarnActive = false;
                 yarnZState = 0;
@@ -2393,6 +2454,7 @@ struct App {
         }
     }
 
+    bool ensureGuard();
     bool installMouseHook();
     void uninstallMouseHook();
 
@@ -2496,6 +2558,12 @@ struct App {
     }
 };
 
+#include "dock/extension.inl"
+#include "dock/selftest.h"
+#include "dock/bench.h"
+
+namespace {
+
 // Dedicated lightweight WH_MOUSE_LL thread: never shares the render thread, so mouse input never stutters.
 struct HookThreadInit {
     App* app = nullptr;
@@ -2544,6 +2612,8 @@ DWORD WINAPI mouseHookThreadProc(LPVOID param) {
     return 0;
 }
 
+} // namespace
+
 bool App::installMouseHook() {
     if (hookThread) return true;
     HANDLE readyEv = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -2589,6 +2659,40 @@ DWORD WINAPI guardWatcherProc(LPVOID param) {
     }
     return 0;
 }
+
+bool App::ensureGuard() {
+    if (guardProc) return true;
+    const DWORD selfPid = GetCurrentProcessId();
+    const std::wstring evName = activeEventName(selfPid);
+    HANDLE hReady = CreateEventW(nullptr, TRUE, FALSE, (evName + L".Ready").c_str());
+    if (!hReady) return false;
+    std::wstring cmd = L"\"" + getExePath() + L"\" --guard " + std::to_wstring(selfPid);
+    std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+    cmdBuf.push_back(L'\0');
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(hReady);
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    guardProc = pi.hProcess;
+    if (WaitForSingleObject(hReady, 5000) != WAIT_OBJECT_0) {
+        TerminateProcess(guardProc, 1);
+        CloseHandle(guardProc);
+        guardProc = nullptr;
+        CloseHandle(hReady);
+        return false;
+    }
+    CloseHandle(hReady);
+    if (!guardWaitThread) {
+        guardWaitThread = CreateThread(nullptr, 0, guardWatcherProc, this, 0, nullptr);
+    }
+    return true;
+}
+
+namespace {
 
 LRESULT CALLBACK spriteWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_NCHITTEST) return HTTRANSPARENT;
@@ -2996,6 +3100,29 @@ int runRenderMenu(const std::wstring& outDir) {
     st.opacityPct = 75;
     if (!menu.renderPreview(st, App::makeTrayCmdIds(), 1.5, true, px, w, h, 6) ||
         !savePremulBgraAsPng(outDir + L"\\menu_opacity_zh.png", px.data(), w, h, false)) {
+        ok = false;
+    }
+    // 6) Dock extension previews: Mode (8), Integrations (9), Settings (4, new range + auto-wake)
+    st.opacityPct = 100;
+    st.isEnglish = false;
+    st.appMode = 0;
+    st.busyMoveRange = 1;
+    st.sleepAutoWake = true;
+    if (!menu.renderPreview(st, App::makeTrayCmdIds(), 1.5, true, px, w, h, 8) ||
+        !savePremulBgraAsPng(outDir + L"\\menu_dock_mode_zh.png", px.data(), w, h, false)) {
+        ok = false;
+    }
+    if (!menu.renderPreview(st, App::makeTrayCmdIds(), 1.5, true, px, w, h, 9) ||
+        !savePremulBgraAsPng(outDir + L"\\menu_dock_integrations_zh.png", px.data(), w, h, false)) {
+        ok = false;
+    }
+    if (!menu.renderPreview(st, App::makeTrayCmdIds(), 1.5, true, px, w, h, 4) ||
+        !savePremulBgraAsPng(outDir + L"\\menu_dock_settings_zh.png", px.data(), w, h, false)) {
+        ok = false;
+    }
+    st.isEnglish = true;
+    if (!menu.renderPreview(st, App::makeTrayCmdIds(), 1.5, false, px, w, h, 4) ||
+        !savePremulBgraAsPng(outDir + L"\\menu_dock_settings_en.png", px.data(), w, h, false)) {
         ok = false;
     }
     return ok ? 0 : 1;
@@ -4120,6 +4247,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     auto freeArgs = [&]() { if (argv) LocalFree(argv); };
 
+    {
+        int dockExit = 0;
+        if (cat::dock::forwardCli(argc, argv, hInst, dockExit)) {
+            freeArgs();
+            return dockExit;
+        }
+    }
+
     if (argc >= 2 && wcscmp(argv[1], L"--restore") == 0) {
         freeArgs();
         return cat::LaserCursor::restore() ? 0 : 1;
@@ -4167,6 +4302,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     app.hInst = hInst;
     app.lastMouseInputTick.store(GetTickCount(), std::memory_order_relaxed);
     app.loadPrefs();
+    app.ext.load(app);
     app.taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
 
     DWORD selfPid = GetCurrentProcessId();
@@ -4198,32 +4334,17 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     }
     app.applyCaptureVisibility();
 
-    // Spawn lightweight crash-recovery guard process
-    {
-        std::wstring cmd = L"\"" + getExePath() + L"\" --guard " + std::to_wstring(selfPid);
-        std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
-        cmdBuf.push_back(L'\0');
-        STARTUPINFOW si{};
-        si.cb = sizeof(si);
-        PROCESS_INFORMATION pi{};
-        if (!CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-            CloseHandle(hReady);
-            CloseHandle(app.activeEvent);
-            CloseHandle(mutex);
-            return 1;
-        }
-        CloseHandle(pi.hThread);
-        app.guardProc = pi.hProcess;
-        if (WaitForSingleObject(hReady, 5000) != WAIT_OBJECT_0) {
-            TerminateProcess(app.guardProc, 1);
-            CloseHandle(app.guardProc);
+    // Spawn lightweight crash-recovery guard process (not needed in dock mode: cursor is never replaced)
+    if (!app.ext.isDockMode()) {
+        if (!app.ensureGuard()) {
             CloseHandle(hReady);
             CloseHandle(app.activeEvent);
             CloseHandle(mutex);
             return 1;
         }
         CloseHandle(hReady);
-        app.guardWaitThread = CreateThread(nullptr, 0, guardWatcherProc, &app, 0, nullptr);
+    } else {
+        CloseHandle(hReady);
     }
 
     app.addTrayIcon();
@@ -4246,8 +4367,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
             app.closing = true;
             KillTimer(app.msgHwnd, IDT_FULLSCREEN_CHECK);
             app.removeTrayIcon();
-            TerminateProcess(app.guardProc, 0);
-            CloseHandle(app.guardProc);
+            if (app.guardProc) {
+                TerminateProcess(app.guardProc, 0);
+                CloseHandle(app.guardProc);
+                app.guardProc = nullptr;
+            }
             CloseHandle(app.activeEvent);
             CloseHandle(mutex);
             return 1;
@@ -4304,6 +4428,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     KillTimer(app.msgHwnd, IDT_FULLSCREEN_CHECK);
     if (app.waitTimer) { CancelWaitableTimer(app.waitTimer); CloseHandle(app.waitTimer); }
     app.uninstallMouseHook();
+    app.ext.shutdown(app);
     app.restoreCursor();
     cat::LaserCursor::cleanupCache();
     app.removeTrayIcon();
