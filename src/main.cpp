@@ -80,7 +80,6 @@ constexpr UINT IDM_FOLLOW_CLASSIC    = 1053;
 constexpr UINT IDM_CHECK_UPDATES     = 1055;
 constexpr UINT IDM_TOGGLE            = 1020;
 constexpr UINT IDM_EXIT              = 1021;
-// Dock extension menu commands (dock-core)
 constexpr UINT IDM_MODE_DOCK         = 1060;
 constexpr UINT IDM_MODE_FOLLOW       = 1061;
 constexpr UINT IDM_QODER_INSTALL     = 1062;
@@ -831,9 +830,7 @@ struct App {
     std::unique_ptr<cat::CatController> ctrl;
     cat::YarnBall yarn;
 
-    // Dock extension (dock-core): all heavy logic lives in src/dock/
     cat::dock::DockExtension ext;
-
     MouseRing mouseRing;
 
     // Settings
@@ -2660,38 +2657,6 @@ DWORD WINAPI guardWatcherProc(LPVOID param) {
     return 0;
 }
 
-bool App::ensureGuard() {
-    if (guardProc) return true;
-    const DWORD selfPid = GetCurrentProcessId();
-    const std::wstring evName = activeEventName(selfPid);
-    HANDLE hReady = CreateEventW(nullptr, TRUE, FALSE, (evName + L".Ready").c_str());
-    if (!hReady) return false;
-    std::wstring cmd = L"\"" + getExePath() + L"\" --guard " + std::to_wstring(selfPid);
-    std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
-    cmdBuf.push_back(L'\0');
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        CloseHandle(hReady);
-        return false;
-    }
-    CloseHandle(pi.hThread);
-    guardProc = pi.hProcess;
-    if (WaitForSingleObject(hReady, 5000) != WAIT_OBJECT_0) {
-        TerminateProcess(guardProc, 1);
-        CloseHandle(guardProc);
-        guardProc = nullptr;
-        CloseHandle(hReady);
-        return false;
-    }
-    CloseHandle(hReady);
-    if (!guardWaitThread) {
-        guardWaitThread = CreateThread(nullptr, 0, guardWatcherProc, this, 0, nullptr);
-    }
-    return true;
-}
-
 namespace {
 
 LRESULT CALLBACK spriteWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -3102,29 +3067,7 @@ int runRenderMenu(const std::wstring& outDir) {
         !savePremulBgraAsPng(outDir + L"\\menu_opacity_zh.png", px.data(), w, h, false)) {
         ok = false;
     }
-    // 6) Dock extension previews: Mode (8), Integrations (9), Settings (4, new range + auto-wake)
-    st.opacityPct = 100;
-    st.isEnglish = false;
-    st.appMode = 0;
-    st.busyMoveRange = 1;
-    st.sleepAutoWake = true;
-    if (!menu.renderPreview(st, App::makeTrayCmdIds(), 1.5, true, px, w, h, 8) ||
-        !savePremulBgraAsPng(outDir + L"\\menu_dock_mode_zh.png", px.data(), w, h, false)) {
-        ok = false;
-    }
-    if (!menu.renderPreview(st, App::makeTrayCmdIds(), 1.5, true, px, w, h, 9) ||
-        !savePremulBgraAsPng(outDir + L"\\menu_dock_integrations_zh.png", px.data(), w, h, false)) {
-        ok = false;
-    }
-    if (!menu.renderPreview(st, App::makeTrayCmdIds(), 1.5, true, px, w, h, 4) ||
-        !savePremulBgraAsPng(outDir + L"\\menu_dock_settings_zh.png", px.data(), w, h, false)) {
-        ok = false;
-    }
-    st.isEnglish = true;
-    if (!menu.renderPreview(st, App::makeTrayCmdIds(), 1.5, false, px, w, h, 4) ||
-        !savePremulBgraAsPng(outDir + L"\\menu_dock_settings_en.png", px.data(), w, h, false)) {
-        ok = false;
-    }
+    if (!cat::dock::renderDockMenuPreviews(menu, st, App::makeTrayCmdIds(), outDir)) ok = false;
     return ok ? 0 : 1;
 }
 
@@ -4334,7 +4277,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     }
     app.applyCaptureVisibility();
 
-    // Spawn lightweight crash-recovery guard process (not needed in dock mode: cursor is never replaced)
+    // Spawn lightweight crash-recovery guard process
     if (!app.ext.isDockMode()) {
         if (!app.ensureGuard()) {
             CloseHandle(hReady);

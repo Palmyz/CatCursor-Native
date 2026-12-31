@@ -358,6 +358,19 @@ inline QoderInstallResult qoderUninstall(const std::wstring& exePath, const std:
     const std::wstring dir = qoderDirOverride.empty() ? qoderDirectory() : qoderDirOverride;
     const std::wstring settingsPath = dir + L"\\settings.json";
     const std::wstring backupPath = settingsPath + L".catcursor-dock.bak";
+    const std::wstring statePath = dataDirectory() + L"\\state\\qoder.json";
+    // 优先还原安装前备份（保留用户原始配置；含清理状态文件）
+    if (fileExistsW(backupPath)) {
+        const std::string backup = readTextFileW(backupPath);
+        if (!writeTextFileAtomicW(settingsPath, backup)) {
+            r.message = L"还原 qoder settings.json 备份失败";
+            return r;
+        }
+        DeleteFileW(backupPath.c_str());
+        DeleteFileW(statePath.c_str());
+        r.ok = true; r.changed = true; r.message = L"已卸载 qoder hook（已还原备份）";
+        return r;
+    }
     const bool existed = fileExistsW(settingsPath);
     std::string text = existed ? readTextFileW(settingsPath) : std::string();
     if (text.empty()) text = "{}";
@@ -372,11 +385,9 @@ inline QoderInstallResult qoderUninstall(const std::wstring& exePath, const std:
         r.message = L"写入 qoder settings.json 失败";
         return r;
     }
-    if (changed) {
-        DeleteFileW(backupPath.c_str());
-        DeleteFileW((dataDirectory() + L"\\state\\qoder.json").c_str());
-    }
-    r.ok = true; r.changed = changed; r.message = changed ? L"已卸载 qoder hook" : L"qoder hook 未安装";
+    if (changed) DeleteFileW(statePath.c_str());
+    r.ok = true; r.changed = changed;
+    r.message = changed ? L"已卸载 qoder hook" : L"qoder hook 未安装";
     return r;
 }
 inline bool qoderHooksCurrentlyInstalled(const std::wstring& exePath, const std::wstring& qoderDirOverride = L"") {

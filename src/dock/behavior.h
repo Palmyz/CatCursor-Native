@@ -296,6 +296,7 @@ struct CurveSample {
 inline constexpr double kCurveX1Lo = 0.08, kCurveX1Hi = 0.28;
 inline constexpr double kCurveX2Lo = 0.72, kCurveX2Hi = 0.92;
 inline constexpr double kCurveTLo = 0.60, kCurveTHi = 1.00;
+inline constexpr double kCurveTFloor = 0.30;
 
 inline CurveSample sampleOutboundCurve(Rng& rng, Vec2 p0, Vec2 p3, const RectD& safe, int maxAttempts = 200) {
     CurveSample out;
@@ -314,8 +315,10 @@ inline CurveSample sampleOutboundCurve(Rng& rng, Vec2 p0, Vec2 p3, const RectD& 
         const double shrink = (attempt < 80) ? 1.0 : std::max(0.30, 1.0 - (attempt - 79) * 0.02);
         const double x1 = rng.range(kCurveX1Lo, kCurveX1Hi) * L;
         const double x2 = rng.range(kCurveX2Lo, kCurveX2Hi) * L;
-        const double t1 = std::min(1.0, rng.range(kCurveTLo, kCurveTHi) * shrink);
-        const double t2 = std::min(1.0, rng.range(kCurveTLo, kCurveTHi) * shrink);
+        const double t1 = std::clamp(kCurveTFloor + (rng.range(kCurveTLo, kCurveTHi) - kCurveTFloor) * shrink,
+                                     kCurveTFloor, 1.0);
+        const double t2 = std::clamp(kCurveTFloor + (rng.range(kCurveTLo, kCurveTHi) - kCurveTFloor) * shrink,
+                                     kCurveTFloor, 1.0);
         const int s1 = (rng.next() & 1u) ? 1 : -1;
         const int s2 = (rng.next() & 1u) ? 1 : -1;
         const double rx1 = std::max(0.0, x1 * (L - x1));
@@ -338,8 +341,9 @@ inline CurveSample sampleOutboundCurve(Rng& rng, Vec2 p0, Vec2 p3, const RectD& 
     }
     // 安全区极小时兜底：弦上点必在凸安全区内（圆内 t=0）
     out.usedFallback = true;
-    out.p1 = lerp(p0, p3, 0.28);
-    out.p2 = lerp(p0, p3, 0.72);
+    // 兜底仍须让 P1/P2 落在安全区（WallStretch P3 在物理边缘、安全区外）
+    out.p1 = safe.clamp(lerp(p0, p3, 0.28));
+    out.p2 = safe.clamp(lerp(p0, p3, 0.72));
     out.x1 = 0.28; out.x2 = 0.72; out.t1 = out.t2 = 0.0;
     out.s1 = out.s2 = 1;
     return out;

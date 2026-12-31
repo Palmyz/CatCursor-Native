@@ -34,7 +34,8 @@
 - 去程 4 点三次贝塞尔：`P0` 固定、`P3` 随机目标；`P1/P2` 在“以 P0–P3 为直径的圆 ∩ 屏幕安全矩形（工作区四周留 90×scale）内”采样：`x1∈[0.08,0.28]L`、`x2∈[0.72,0.92]L`、`|y|=t·√(x(L−x))·L`、`t∈[0.60,1.00]`、符号独立随机；越界整组重采最多 200 次（80 次后逐步缩 t 至 0.3）。整条曲线在凸包内不出安全区。
 - 回程独立随机 `walk/run/roll` 走直线回停靠点；到点残余 ≤2 DIP（Settle 平滑修正，超时重建控制器）。
 - 速度：`walk` 名义 110–140（实际指针速度按切线方向做步态校准保持 walk 状态：水平约 131、垂直约 68 DIP/s）；`run` `clamp(L/2,205,capRun)` cap=230/230/320/440；`roll` `clamp(L/2,160,capRoll)` cap=230/230/260/280（到点前 0.35s 停 scroll）；`yarn` 同 run；`PounceWiggle` 0.68s 蓄力后 Native `startDash`；`WallStretch` run 公式最低 205。
-- 安全超时 `2×(T_out+T_ret) + 固定段 + 5s`，不设固定 15/20s 限制，全屏 walk 长距离（30s+）不会误超时。
+- 安全超时 `2×(T_out+T_ret) + 固定段 + 5s`，不设固定 15/20s 限制，全屏 walk 长距离（30s+）不会误超时；超时强制回停靠并写 `dock_events.log`（`CATCURSOR_DOCK_EVENTS` 可覆盖）。
+- `WallStretch` 目标为显示器物理左/右外缘（`x=6` 或 `viewW−6`，50/50）；P1/P2 仍在安全矩形，整条曲线仍在显示器内。
 - 合成指针单帧 ≤145 DIP（PounceWiggle 蓄力时指针一次性放到目标点并保持，不逐帧喂远点）。
 
 ## 3. 状态源与安装
@@ -44,8 +45,8 @@
 | 来源 | 安装/卸载 | 状态位置 |
 | --- | --- | --- |
 | opencode | 无需安装；读取本地服务文件 | `%USERPROFILE%\.local\state\opencode\service.json`（`CATCURSOR_DOCK_OPENCODE_SERVICE` 可覆盖）；后台线程约 1s GET `{url}/api/session/active`（HTTP Basic 用户 `opencode`，仅回环 `http://127.0.0.1`），`data` 非空对象=忙 |
-| qoder | 菜单「集成」或 CLI `--dock-install qoder` / `--dock-uninstall qoder`（幂等，备份 `settings.json.catcursor-dock.bak`） | `%USERPROFILE%\.qoder\settings.json`（`CATCURSOR_DOCK_QODER_DIR` 可覆盖）；hooks 调 `"<exe>" --dock-hook qoder`，状态写 `%CATCURSOR_DOCK_DATA_DIR%\state\qoder.json`（`CATCURSOR_DOCK_DATA_DIR` 覆盖，否则 `%LOCALAPPDATA%\CatCursorDock\state`）；TTL 30min，等待状态不算忙；仅全部事件已安装时读取 |
-| dsh | 菜单「集成」或 CLI `--dock-install dsh` / `--dock-uninstall dsh`（写入插件与受管块，备份 `cordis.patch.yml.catcursor-dock.bak`） | `%USERPROFILE%\.dsh`（`CATCURSOR_DOCK_DSH_DIR` / `DSH_HOME` 覆盖）；插件 `catcursor-dock-status.mjs`（环境变量 `CATCURSOR_DOCK_DSH_DIR`、`CATCURSOR_DOCK_DSH_RUN_DIR`）；心跳 `run/status-*.json`，PID 存活且 5s 内有效 |
+| qoder | 菜单「集成」或 CLI `--dock-install qoder` / `--dock-uninstall qoder`（幂等；安装备份 `settings.json.catcursor-dock.bak`，卸载优先还原备份并清状态文件） | `%USERPROFILE%\.qoder\settings.json`（`CATCURSOR_DOCK_QODER_DIR` 可覆盖）；hooks 调 `"<exe>" --dock-hook qoder`，状态写 `%CATCURSOR_DOCK_DATA_DIR%\state\qoder.json`（`CATCURSOR_DOCK_DATA_DIR` 覆盖，否则 `%LOCALAPPDATA%\CatCursorDock\state`）；TTL 30min，等待状态不算忙；仅全部事件已安装时读取 |
+| dsh | 菜单「集成」或 CLI `--dock-install dsh` / `--dock-uninstall dsh`（写入插件与受管块并备份 `cordis.patch.yml.catcursor-dock.bak`；卸载优先还原备份并清理插件/残留心跳） | `%USERPROFILE%\.dsh`（`CATCURSOR_DOCK_DSH_DIR` / `DSH_HOME` 覆盖）；插件 `catcursor-dock-status.mjs`（环境变量 `CATCURSOR_DOCK_DSH_DIR`、`CATCURSOR_DOCK_DSH_RUN_DIR`）；心跳 `run/status-*.json`，PID 存活且 5s 内有效 |
 | simulated（演示/测试） | `--dock-simulate-busy 1` / `0` | exe 同目录 `dock_sim_busy.txt` 或 `CATCURSOR_DOCK_SIM_FILE`；主线程 250ms 读取 |
 
 - 聚合：任一启用来源忙即忙；失败/超时/损坏文件按不忙；退出 Busy 有 3s 宽限，上升沿立即。
@@ -82,7 +83,7 @@ dshEnabled=1
 | `--dock-hook qoder` | qoder hook 事件入口：stdin 读事件 JSON，加锁原子更新状态文件；任何异常静默返回 0 |
 | `--dock-status` | 打印当前模式/配置/三源与模拟源/聚合结果/安装状态 |
 | `--dock-simulate-busy 0\|1` | 写/清模拟忙标志文件（运行中的程序 250ms 内响应） |
-| `--dock-self-test` | 全量停靠扩展自测（当前 355 项），写 `dock_test.log`（或 `CATCURSOR_DOCK_TEST_LOG`），返回 0/1 |
+| `--dock-self-test` | 全量停靠扩展自测（当前 371 项），写 `dock_test.log`（或 `CATCURSOR_DOCK_TEST_LOG`），返回 0/1 |
 | `--dock-bench [秒]` | 停靠模式 Busy 帧耗时/内存/CPU 基准，写 `dock_bench.log`（或 `CATCURSOR_DOCK_BENCH`） |
 
 上游参数 `--restore`、`--guard`、`--self-test`、`--render-samples`、`--render-cursors`、`--render-menu`、`--bench` 保持原样。
@@ -107,7 +108,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 ```bash
 # 生成 build/mingw/CatCursor.exe 后：
-./build/mingw/CatCursor.exe --dock-self-test   # 355 passed, 0 failed
+./build/mingw/CatCursor.exe --dock-self-test   # 371 passed, 0 failed
 ./build/mingw/CatCursor.exe --dock-bench 2
 ```
 
@@ -117,9 +118,9 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 | 项目 | 上游 `--bench 2` | 停靠 `--dock-bench 2`（全程 Busy） |
 | --- | --- | --- |
-| avg | 1.84 ms/帧 | 1.53 ms/帧 |
-| p50 / p95 | 1.74 / 3.16 ms | 1.39 / 2.37 ms |
-| private / working set | 7.9 MB / 6.7 MB | 8.0 MB / 5.7 MB（trim 后） |
+| avg | 1.86 ms/帧 | 1.50 ms/帧 |
+| p50 / p95 | 1.75 / 2.90 ms | 1.36 / 2.28 ms |
+| private / working set | 7.9 MB / 6.4 MB | 8.0 MB / 5.7 MB（trim 后） |
 
 （`--dock-bench` 全程 Busy 调度；停靠模式空闲/睡眠仍走上游 30Hz `motionTier` 档。正式数据以 MSVC CI 为准，目标与基线同量级。）
 
@@ -133,7 +134,7 @@ src/dock/
 ├─ behavior.h                    RNG/Busy 洗牌袋/范围速度公式/walk 步态校准/目标与圆内曲线采样
 ├─ move_driver.h                 Bezier4/MovePlan/MoveDriver（6 项 Move + 回程/Settle）
 ├─ state/                        aggregator + opencode/qoder/dsh 源 + json + dsh_plugin.inc + util
-├─ selftest.h                    --dock-self-test（355 断言）
+├─ selftest.h                    --dock-self-test（371 断言）
 └─ bench.h                       --dock-bench
 ```
 

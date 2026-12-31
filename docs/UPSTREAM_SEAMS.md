@@ -8,7 +8,7 @@
 
 `src/cat_clips.h`、`src/cat_rig.h`、`src/cat_pose.h`、`src/canvas2d.h`、`src/yarn.h`、`src/laser.h`、`src/app_version.h`、`src/resource.rc`、`build.ps1`、`build_mac.sh`、`.github/workflows/release.yml`。
 
-## 1. `src/main.cpp`（约 180 行接缝，分散在 11 处）
+## 1. `src/main.cpp`（约 140 行接缝：104 增 / 36 删，符合 §5.2 80–140 预算；分散在 11 处）
 
 | 位置（当前行） | 接缝 | 原因 |
 | --- | --- | --- |
@@ -16,7 +16,7 @@
 | ~781 | 关闭匿名命名空间后再定义 `struct App* g_app` / `struct App` | 让 `DockExtension` 的 `App&` 签名与 `App` 为同一全局类型（扩展头只能前置声明 `::App`） |
 | 835 | `cat::dock::DockExtension ext;` | `App` 持有扩展实例 |
 | 1280 | `App::applyCursor` 顶部 `if (ext.isDockMode()) return true;` | 停靠模式永不替换/隐藏/贴图系统光标（跟随模式原样） |
-| 1434–1436 | `getTrayMenuState()` 填 `st.appMode / sleepAutoWake / busyMoveRange` | 菜单选中态与扩展配置同步 |
+| 1431–1433 | `getTrayMenuState()` 填 `st.appMode / sleepAutoWake / busyMoveRange` | 菜单选中态与扩展配置同步 |
 | 1528 | `IDM_FUN_ANIMS` 改为 `ext.applyFunAnimations(...)` | 扩展按阶段控制有效 funAnims（Busy/Sleep 强制 false、Idle 恢复用户设置），菜单切换时同步 |
 | 1567–1584 | `handleCommand()` 新增 12 个 IDM 命令转交 `ext` | 模式/集成/范围/自然醒菜单命令 |
 | 84–95（IDM 常量块） | 新增 `IDM_MODE_DOCK=1060` … `IDM_RANK_FULL=1071` | 菜单命令 ID |
@@ -32,7 +32,7 @@
 | 2236 | WallStretch 边缘判定：停靠模式用 `ext.dockWallSide(*this, p)` 覆盖 wallSide | 真实指针在屏幕最左/右外缘停留约 1.25s 触发原版边缘彩蛋（停靠猫原地做动作） |
 | 2360–2369 | 毛线球渲染：`if (!yarnGrabbed && !ext.yarnChaseHeld())` 才自动 grab；`if (yarnGrabbed)` 才 carry | 右键长按/Busy yarn 追球阶段由扩展控制球位置与 grab 时机；跟随模式与原版完全一致 |
 | 2663 | `App::ensureGuard()` 定义（原 `wWinMain` 内联块抽出） | 供启动（跟随模式）与运行时切到跟随模式复用 |
-| 3597–3625（`runRenderMenu` 末尾） | 追加 4 张扩展菜单预览（mode / integrations / settings zh+en） | 菜单可视化回归；不影响原 5 张预览与返回码 |
+| 3073（`runRenderMenu` 末尾） | 一行调用 `cat::dock::renderDockMenuPreviews(...)` 追加 4 张扩展菜单预览（定义在 extension.inl） | 菜单可视化回归；不影响原 5 张预览与返回码 |
 | 4252–4258 | `wWinMain` 参数解析前 `cat::dock::forwardCli(...)` | 转发 `--dock-install/uninstall/hook/status/simulate-busy/self-test/bench`，不干扰上游参数 |
 | 4305 | `app.loadPrefs()` 后 `app.ext.load(app);` | 读取 `dock_prefs.txt` 决定默认 dock/follow |
 | 4338–4347 | guard 启动块改为 `if (!app.ext.isDockMode()) app.ensureGuard();` | 停靠模式不拉 guard；跟随模式保持上游 |
@@ -72,7 +72,7 @@
 - `src/dock/behavior.h`：RNG、16 项池与洗牌袋、范围/速度/walk 步态校准/超时公式、目标与圆内曲线采样、睡眠与点击规则。
 - `src/dock/move_driver.h`：四点三次贝塞尔/直线、MovePlan、MoveDriver 状态机。
 - `src/dock/state/{aggregator,opencode_source,qoder_source,dsh_source}.h`、`json.h`、`dsh_plugin.inc`、`util.h`：状态源/安装器/JSON/环境路径（全部 inline 纯头文件）。
-- `src/dock/selftest.h`：`--dock-self-test`（当前 355 项断言）。
+- `src/dock/selftest.h`：`--dock-self-test`（当前 371 项断言）。
 - `src/dock/bench.h`：`--dock-bench`。
 - `.github/workflows/dock-release.yml`、`docs/*`。
 

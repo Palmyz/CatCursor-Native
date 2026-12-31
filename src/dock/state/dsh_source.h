@@ -213,18 +213,31 @@ inline DshInstallResult dshUninstall(const std::wstring& dshDirOverride = L"") {
     const std::wstring patchPath = dir + L"\\cordis.patch.yml";
     const std::wstring backupPath = patchPath + L".catcursor-dock.bak";
     const std::wstring pluginDest = dir + L"\\" + utf8ToWide(kDshPluginFileName);
-    const std::string oldPatch = readTextFileW(patchPath);
-    const std::string newPatch = uninstallDshPlugin(oldPatch);
-    bool changed = (newPatch != oldPatch);
-    if (changed) {
-        if (dsh_detail::isBlank(newPatch)) DeleteFileW(patchPath.c_str());
-        else if (!writeTextFileAtomicW(patchPath, newPatch)) {
-            r.message = L"写入 dsh cordis.patch.yml 失败";
+    bool changed = false;
+    if (fileExistsW(backupPath)) {
+        // 还原安装前备份（保留用户原始 patch 配置）
+        const std::string backup = readTextFileW(backupPath);
+        if (dsh_detail::isBlank(backup)) {
+            DeleteFileW(patchPath.c_str());
+        } else if (!writeTextFileAtomicW(patchPath, backup)) {
+            r.message = L"还原 dsh cordis.patch.yml 备份失败";
             return r;
+        }
+        DeleteFileW(backupPath.c_str());
+        changed = true;
+    } else {
+        const std::string oldPatch = readTextFileW(patchPath);
+        const std::string newPatch = uninstallDshPlugin(oldPatch);
+        changed = (newPatch != oldPatch);
+        if (changed) {
+            if (dsh_detail::isBlank(newPatch)) DeleteFileW(patchPath.c_str());
+            else if (!writeTextFileAtomicW(patchPath, newPatch)) {
+                r.message = L"写入 dsh cordis.patch.yml 失败";
+                return r;
+            }
         }
     }
     if (fileExistsW(pluginDest)) { DeleteFileW(pluginDest.c_str()); changed = true; }
-    if (fileExistsW(backupPath)) DeleteFileW(backupPath.c_str());
     // 清理残留心跳
     WIN32_FIND_DATAW fd{};
     HANDLE h = FindFirstFileW((dshRunDir() + L"\\status-*.json").c_str(), &fd);

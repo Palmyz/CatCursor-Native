@@ -1,9 +1,30 @@
 // CatCursor-Native · DockExtension implementation (included by main.cpp AFTER struct App is defined).
 
+DWORD WINAPI guardWatcherProc(LPVOID param); // defined later in main.cpp (global internal-linkage section)
+
 namespace cat {
 namespace dock {
 
 namespace {
+inline bool readSimBusyFlagFile() {
+    std::string t;
+    if (!state::readTextFileW(state::simulateBusyFilePath(), t)) return false;
+    t = trimAscii(t);
+    return (t == "1" || t == "true" || t == "busy");
+}
+inline void appendDockTimeoutLog(double nowMs) {
+    const std::string line = "move_timeout reanchor_home at_ms=" + std::to_string(static_cast<long long>(nowMs)) + "\n";
+    OutputDebugStringA("CatCursor dock: move timeout -> reanchor home\n");
+    std::wstring path = state::envW(L"CATCURSOR_DOCK_EVENTS");
+    if (path.empty()) path = state::exeDirectory() + L"\\dock_events.log";
+    HANDLE h = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD wrote = 0;
+        WriteFile(h, line.data(), static_cast<DWORD>(line.size()), &wrote, nullptr);
+        CloseHandle(h);
+    }
+}
 inline double wrapPi(double a) {
     while (a > 3.14159265358979323846) a -= 6.28318530717958647692;
     while (a < -3.14159265358979323846) a += 6.28318530717958647692;
@@ -203,8 +224,6 @@ inline void DockExtension::recomputeGeometry(App& app, double now) {
     workDip = workAreaDip(app.workRect, app.monRect, app.dpiScale);
     geom = DockGeometry::compute(workDip, metricsForSize(app.sizeVal), scale);
     homeRoot = geom.fromNormalized(std::clamp(homeNorm.x, 0.0, 1.0), std::clamp(homeNorm.y, 0.0, 1.0));
-    if (!homeSet) homeNorm = {1.0, 1.0};
-    homeRoot = geom.fromNormalized(homeNorm.x, homeNorm.y);
     homeSet = true;
     monitorDevice = monitorDeviceName(app.curMon);
     cachedSize = app.sizeVal;
@@ -290,19 +309,25 @@ inline bool DockExtension::edgePerchWanted(App& app) const {
 
 // 停靠模式 Idle：真实指针停留屏幕最左/右外缘约 1.25s -> 原版 WallStretch 彩蛋（由控制器 wallEdge 计时/触发）
 inline int DockExtension::dockWallSide(App& app, const cat::CatController::FrameOut& p) const {
-    if (!active || phase != PetPhase::Idle || !allowFunNow() || !hasCursor) return 0;
+    if (!active || phase != PetPhase::Idle || !allowFunNow()) return 0;
     if (!(p.y >= 140.0 * p.scale)) return 0;
     const double edgeZone = std::max(54.0, 68.0 * p.scale);
     const double dpi = app.dpiScale > 0.0 ? app.dpiScale : 1.0;
-    const LONG probeY = std::clamp(static_cast<LONG>(std::lround(app.monRect.top + cursorDip.y * dpi)),
-                                   app.monRect.top + 10, app.monRect.bottom - 10);
-    if (cursorDip.x <= edgeZone) {
-        POINT probe{app.monRect.left - 16, probeY};
-        if (MonitorFromPoint(probe, MONITOR_DEFAULTTONULL) == nullptr) return -1;
-    }
-    if (cursorDip.x >= app.viewW - edgeZone) {
-        POINT probe{app.monRect.right + 16, probeY};
-        if (MonitorFromPoint(probe, MONITOR_DEFAULTTONULL) == nullptr) return 1;
+    auto outerEdge = [&](int side, LONG probeY) {
+        POINT probe{side < 0 ? app.monRect.left - 16 : app.monRect.right + 16, probeY};
+        return MonitorFromPoint(probe, MONITOR_DEFAULTTONULL) == nullptr;
+    };
+    // 1) 原版猫自身贴屏幕外侧边缘条件（p.hotX/p.x 阈值；停靠模式保留）
+    const LONG catProbeY = std::clamp(static_cast<LONG>(std::lround(app.monRect.top + p.y * dpi)),
+                                      app.monRect.top + 10, app.monRect.bottom - 10);
+    if ((p.hotX <= edgeZone) && (p.x <= edgeZone + 48.0 * p.scale) && outerEdge(-1, catProbeY)) return -1;
+    if ((p.hotX >= app.viewW - edgeZone) && (p.x >= app.viewW - edgeZone - 48.0 * p.scale) && outerEdge(1, catProbeY)) return 1;
+    // 2) 停靠模式：真实指针停在屏幕最左/右外缘（原版“指针在边缘停留约 1.25s”→ 由控制器 wallEdge 计时/触发）
+    if (hasCursor) {
+        const LONG probeY = std::clamp(static_cast<LONG>(std::lround(app.monRect.top + cursorDip.y * dpi)),
+                                       app.monRect.top + 10, app.monRect.bottom - 10);
+        if (cursorDip.x <= edgeZone && outerEdge(-1, probeY)) return -1;
+        if (cursorDip.x >= app.viewW - edgeZone && outerEdge(1, probeY)) return 1;
     }
     return 0;
 }
@@ -316,6 +341,8 @@ inline void DockExtension::enterSleep(App& app, double now) {
     sleepEnteredAt = now;
     naturalScheduled = false;
     naturalWakeAt = 0.0;
+    rightDown = false;
+    rightDownOnCat = false;
     if (auto* c = app.ctrl.get()) {
         c->setFunAnimations(false);
         lastFunApplied = false;
@@ -459,12 +486,14 @@ inline void DockExtension::chooseAndStartMove(App& app, MoveKind kind, bool busy
     int wallSide = 0;
     if (kind == MoveKind::WallStretch) {
         wallSide = (rng.next() & 1u) ? 1 : -1;
-        const double y = std::clamp(homeRoot.y, geom.targetRect.t + 20.0, geom.targetRect.b - 20.0);
-        target = {wallSide < 0 ? workDip.l + 6.0 : workDip.r - 6.0, y};
+        const double y = std::clamp(homeRoot.y, geom.safeRect.t, geom.safeRect.b);
+        // 物理显示器左/右外缘（显示器 DIP 坐标 0..viewW），非工作区边；
+        // 去程终点在安全区外的物理边缘属 WallStretch 例外（整条曲线仍在显示器内）。
+        target = {wallSide < 0 ? 6.0 : std::max(6.0, app.viewW - 6.0), y};
     } else {
         const bool pounce = (kind == MoveKind::PounceWiggle);
         const TargetPick pick = pickMoveTarget(rng, p0, geom.targetRect, spec, refDir, true, pounce);
-        target = pick.target;
+        target = geom.targetRect.clamp(pick.target);
     }
     const CurveSample cs = sampleOutboundCurve(rng, p0, target, geom.safeRect);
     MovePlan plan = makeMovePlan(kind, p0, cs, target, prefs.busyMoveRange, wallSide);
@@ -911,12 +940,7 @@ inline void DockExtension::pollSourcesOnce() {
 inline void DockExtension::refreshStatus(App& app, bool userRequested) {
     (void)app;
     if (!headless) {
-        std::string t;
-        bool v = false;
-        if (state::readTextFileW(state::simulateBusyFilePath(), t)) {
-            t = trimAscii(t);
-            v = (t == "1" || t == "true" || t == "busy");
-        }
+        const bool v = readSimBusyFlagFile();
         simBusy = v;
         agg.setBusy(state::StatusSource::Simulated, v);
     } else {
@@ -1039,12 +1063,7 @@ inline void DockExtension::beforeUpdate(App& app, double now, double dtSec) {
 
     if (!headless && now - lastSimPoll >= 250.0) {
         lastSimPoll = now;
-        std::string t;
-        bool v = false;
-        if (state::readTextFileW(state::simulateBusyFilePath(), t)) {
-            t = trimAscii(t);
-            v = (t == "1" || t == "true" || t == "busy");
-        }
+        const bool v = readSimBusyFlagFile();
         simBusy = v;
         agg.setBusy(state::StatusSource::Simulated, v);
     } else if (headless) {
@@ -1146,7 +1165,9 @@ inline void DockExtension::beforeUpdate(App& app, double now, double dtSec) {
         }
         if (ev & (ME_Timeout | ME_NeedReanchor)) {
             if (ev & ME_Timeout) {
-                // 强制取消当前 Move，重建控制器锚定回停靠点
+                // 强制取消当前 Move，重建控制器锚定回停靠点并记录一次超时日志
+                appendDockTimeoutLog(now);
+                lastMessage = L"移动超时，已重建锚定回停靠点";
                 resetControllerAtHome(app, now);
                 applyFunAnimations(app, app.ctrl.get(), app.funAnimations);
                 return;
@@ -1407,12 +1428,7 @@ inline bool forwardCli(int argc, LPWSTR* argv, HINSTANCE hInst, int& exitCode) {
             }
             out += std::string("dsh=") + (ds ? "busy" : "idle") + "\n";
         } catch (...) { out += "dsh=idle (exception)\n"; }
-        bool sim = false;
-        std::string t;
-        if (state::readTextFileW(state::simulateBusyFilePath(), t)) {
-            t = trimAscii(t);
-            sim = (t == "1" || t == "true" || t == "busy");
-        }
+        const bool sim = readSimBusyFlagFile();
         out += std::string("simulated=") + (sim ? "busy" : "idle") + "\n";
         out += std::string("aggregate=") + ((op || qo || ds || sim) ? "busy" : "idle") + "\n";
         state::writeStdout(out);
@@ -1440,5 +1456,60 @@ inline bool forwardCli(int argc, LPWSTR* argv, HINSTANCE hInst, int& exitCode) {
     return false;
 }
 
+
+inline bool renderDockMenuPreviews(cat::LiquidGlassMenu& menu, cat::LiquidGlassMenu::State st,
+                                   const cat::LiquidGlassMenu::CmdIds& ids, const std::wstring& outDir) {
+    CreateDirectoryW(outDir.c_str(), nullptr);
+    std::vector<uint32_t> px;
+    int w = 0, h = 0;
+    bool ok = true;
+    st.opacityPct = 100;
+    st.isEnglish = false;
+    st.appMode = 0;
+    st.busyMoveRange = 1;
+    st.sleepAutoWake = true;
+    auto save = [&](const wchar_t* name) {
+        if (!savePremulBgraAsPng(outDir + L"\\" + name, px.data(), w, h, false)) ok = false;
+    };
+    if (!menu.renderPreview(st, ids, 1.5, true, px, w, h, 8)) ok = false; else save(L"menu_dock_mode_zh.png");
+    if (!menu.renderPreview(st, ids, 1.5, true, px, w, h, 9)) ok = false; else save(L"menu_dock_integrations_zh.png");
+    if (!menu.renderPreview(st, ids, 1.5, true, px, w, h, 4)) ok = false; else save(L"menu_dock_settings_zh.png");
+    st.isEnglish = true;
+    if (!menu.renderPreview(st, ids, 1.5, false, px, w, h, 4)) ok = false; else save(L"menu_dock_settings_en.png");
+    return ok;
+}
+
 } // namespace dock
 } // namespace cat
+
+bool App::ensureGuard() {
+    if (guardProc) return true;
+    const DWORD selfPid = GetCurrentProcessId();
+    const std::wstring evName = activeEventName(selfPid);
+    HANDLE hReady = CreateEventW(nullptr, TRUE, FALSE, (evName + L".Ready").c_str());
+    if (!hReady) return false;
+    std::wstring cmd = L"\"" + getExePath() + L"\" --guard " + std::to_wstring(selfPid);
+    std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+    cmdBuf.push_back(L'\0');
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(hReady);
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    guardProc = pi.hProcess;
+    if (WaitForSingleObject(hReady, 5000) != WAIT_OBJECT_0) {
+        TerminateProcess(guardProc, 1);
+        CloseHandle(guardProc);
+        guardProc = nullptr;
+        CloseHandle(hReady);
+        return false;
+    }
+    CloseHandle(hReady);
+    if (!guardWaitThread) {
+        guardWaitThread = CreateThread(nullptr, 0, guardWatcherProc, this, 0, nullptr);
+    }
+    return true;
+}

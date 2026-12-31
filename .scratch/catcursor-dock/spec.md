@@ -1,7 +1,7 @@
 # CatCursor-Native 停靠模式扩展（catcursor-dock）Spec
 
 > 来源：本会话已完成的 grill 决策；完整规则与交接细节见 `docs/IMPLEMENTATION_TASKS.md` 与 `猫猫.md`。
-> 状态：done（已实现并通过 `--dock-self-test` 355 项；手工 GUI 项见最终说明）
+> 状态：done（已实现并通过 `--dock-self-test` 371 项；手工 GUI 项见最终说明）
 
 ## Problem Statement
 

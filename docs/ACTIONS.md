@@ -52,7 +52,7 @@ Busy ──(状态源都空闲且当前动作播完 + 3s 宽限)──▶ Idle
 | 拖动选择文本（文本光标） | 猫身淡化（原版设置） | `textSelecting` |
 | 猫头快速急戳（真实光标） | 惊吓姿态叠加 | 扩展检测后单帧注入头点，再恢复合成指针（不位移） |
 | 停靠点贴任务栏下沿 | 趴边晃尾 | 停靠点距工作区下边界 ≤32 DIP 且 Idle |
-| 猫停在屏幕左/右外缘 | 停留约 1.25s → `WallStretch` | 原版边缘彩蛋，Idle/funAnimations 开 |
+| 猫停在屏幕左/右外缘 **或** 真实指针停在最左/右外缘约 1.25s | `WallStretch` | 原版猫贴边条件保留 + 停靠模式下真实指针边缘条件；Idle/funAnimations 开；由控制器 wallEdge 计时触发 |
 | 安静约 1s | `idle` → `sit` → 长空闲 60s → `lieDown → sleep` | 内核原生计时 |
 
 **不启用**：音量键 meow（Native 无键盘监听）、左键拖空白处出毛线球（依赖跟光标；停靠模式改右键长按）、快速划动 SpinFall / 抚摸 Purr360（依赖真实指针跟随或划动；仅作随机动作出现）。
@@ -105,7 +105,7 @@ Busy ──(状态源都空闲且当前动作播完 + 3s 宽限)──▶ Idle
 - `roll`：去程/回程按 leg 进度持续 `scroll(0, delta, now)`，强度 `0.12+0.88·sin²(πu)`，到点前 0.35s 停止滚动输入收尾。
 - `yarn`（Busy 版）：出球在 P3 → 沿曲线追球 → 代理到点、鼻尖距球 ≤34×scale 且 idle → `grab` 抱球（stretch）1.2–1.8s → `drop` 淡出 950ms → 回程随机直线归位。
 - `PounceWiggle`：`trigger(PounceWiggle)` + 指针保持目标点；原生 0.68s 蓄力后 `startDash` 冲刺到目标；等待到点 resting 后随机回程。
-- `WallStretch`：去程目标=当前显示器左/右外缘（50/50 随机）；到边后 `triggerWallStretch(±1)` 播 4.6s（native）→ `trigger(Idle)` 站起 → 随机回程。
+- `WallStretch`：去程目标=当前显示器**物理**左/右外缘（`x=6` 或 `viewW−6`，50/50 随机，不按最近/不按工作区边）；P1/P2 仍在安全矩形，整条曲线在显示器内（P3 在安全区外属 WallStretch 例外）；到边后 `triggerWallStretch(±1)` 播 4.6s（native）→ `trigger(Idle)` 站起 → 随机回程。
 - 合成指针单帧限幅 ≤145 DIP；安全超时 = `2×(T_out + T_retEst) + 固定段 + 5s`（回程按最慢 walk 估计，回程阶段再保底），不设固定 15/20s 限制；超时或回位失败重建控制器锚定 home。
 - 触发来源：Busy 池的 Move 项（目标参考方向=停靠点→工作区中心）或猫身点击随机抽到的 Move（参考方向=当前朝向）。
 - 曲线与范围示意：`preview/curve-circle-preview.png`、`preview/move-range-tiers.png`（`docs/preview/`）。

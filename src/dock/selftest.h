@@ -33,10 +33,13 @@ struct Ctx {
 };
 
 struct Sim {
-    App app;
+    // App 体积较大（渲染/控制器状态），统一放堆上，避免自测调用栈超限
+    std::unique_ptr<App> appStorage;
+    App& app;
     double now = 100000.0;
     std::wstring prefsPath;
     std::wstring tag;
+    Sim() : appStorage(std::make_unique<App>()), app(*appStorage) {}
 
     void setMonitor(double dpi = 1.0) {
         app.monRect = {0, 0, 1920, 1080};
@@ -337,6 +340,7 @@ inline void testGeometryAndSampling(Ctx& c) {
                 return x >= -1e-6 && x <= L + 1e-6 && (x - L * 0.5) * (x - L * 0.5) + y * y <= L * L * 0.25 + 1e-3;
             };
             if (!inDisk(cs.p1) || !inDisk(cs.p2)) ++badDisk;
+            if (cs.t1 < 0.30 - 1e-9 || cs.t2 < 0.30 - 1e-9 || cs.t1 > 1.0 + 1e-9 || cs.t2 > 1.0 + 1e-9) ++badDisk;
             if (cs.s1 == cs.s2) ++sameSide;
             sumLen += st.lengthRatio; sumDepth += st.maxDepth;
             sumStart += st.startAngleDeg; sumArr += st.arrivalAngleDeg;
@@ -502,10 +506,16 @@ inline void testMoveDriver(Ctx& c, const std::wstring& tmp) {
             c.check(s.app.ext.move.plan.length > 0.0, "PounceWiggle plan 有几何");
         } else if (cs.kind == MoveKind::WallStretch) {
             c.check(sawWall && wDur >= 4300.0 && wDur <= 5100.0, "WallStretch 播放约 4.6s");
-            // 方向：wallSide<0 目标在左边缘，>0 在右边缘
-            const double tx = s.app.ext.move.plan.p3.x;
-            if (wSide < 0) c.check(tx < 50.0, "WallStretch 左侧边缘目标");
-            else c.check(tx > 1870.0, "WallStretch 右侧边缘目标");
+            // 方向：wallSide<0 目标在物理显示器左边缘，>0 右边缘；P1/P2 在安全区，整条曲线在显示器内
+            const MovePlan& pl = s.app.ext.move.plan;
+            if (wSide < 0) c.check(pl.p3.x < 50.0, "WallStretch 左侧物理屏幕边缘目标");
+            else c.check(pl.p3.x > s.app.viewW - 50.0, "WallStretch 右侧物理屏幕边缘目标");
+            c.check(s.app.ext.geom.safeRect.contains(pl.p1, 0.1) && s.app.ext.geom.safeRect.contains(pl.p2, 0.1), "WallStretch P1/P2 在安全区");
+            bool inMonitor = true;
+            for (const auto& pt : pl.curve.pts) {
+                if (pt.x < -0.1 || pt.x > s.app.viewW + 0.1 || pt.y < -0.1 || pt.y > s.app.viewH + 0.1) inMonitor = false;
+            }
+            c.check(inMonitor, "WallStretch 曲线整条在显示器内");
         }
     }
     // WallStretch 随机左右（多次计划统计）
@@ -656,6 +666,28 @@ inline void testSleepWake(Ctx& c, const std::wstring& tmp) {
         for (int i = 0; i < 2000 && s.app.ext.phase != PetPhase::Idle; ++i) s.step(16.0);
         c.check(s.app.ext.phase == PetPhase::Idle, "Busy 退出回到 Idle");
     }
+    // 按住右键途中入睡：取消右键计时，醒来后不补发毛线球
+    {
+        Sim s; std::wstring pf = freshPath(tmp, L"sleep_right_prefs.txt"); c.check(s.init(pf), "Sim init sleep-right");
+        s.app.ext.prefs.sleepAfterSec = 0.25;
+        s.app.ext.prefs.sleepAutoWake = false;
+        s.app.ext.resetControllerAtHome(s.app, s.now);
+        s.stepFor(1050.0); // Sit
+        s.mouse(WM_RBUTTONDOWN, {600, 500});
+        s.step(16.0);
+        // 继续步进直到进入 Sleep（约 1.25s 处）或超时
+        for (int i = 0; i < 80 && s.app.ext.phase != PetPhase::Sleep; ++i) s.step(16.0);
+        c.check(s.app.ext.phase == PetPhase::Sleep && !s.app.ext.rightDown, "入睡取消未满 0.25s 的右键计时");
+        s.stepFor(400.0);
+        c.check(!s.app.ext.rightSpawned && !s.app.yarnActive, "Sleep 中不会因残留右键计时出球");
+        s.mouse(WM_RBUTTONUP, {600, 500});
+        Vec2 catPt = s.root() + Vec2{0, -20};
+        s.mouse(WM_LBUTTONDOWN, catPt);
+        s.step(16.0);
+        s.mouse(WM_LBUTTONUP, catPt);
+        s.stepFor(3200.0);
+        c.check(s.app.ext.phase == PetPhase::Idle && !s.app.ext.rightSpawned && !s.app.yarnActive, "唤醒后不补发右键毛线球");
+    }
 }
 
 inline void testIdleInteractions(Ctx& c, const std::wstring& tmp) {
@@ -761,6 +793,12 @@ inline void testIdleInteractions(Ctx& c, const std::wstring& tmp) {
         c.check(reloaded.hasDock && std::fabs(reloaded.dockX - (targetHome.x / 1920.0)) < 0.01 &&
                 std::fabs(reloaded.dockY - (targetHome.y / 1040.0)) < 0.01, "dock_prefs.txt 持久化新停靠点归一化坐标");
         c.check(reloaded.mode == AppMode::Dock, "dock_prefs.txt mode=dock");
+        // 重启（新 App/新控制器）从 dock_prefs.txt 恢复停靠点而不是回到默认右下角
+        auto s2 = std::make_unique<Sim>(); c.check(s2->init(pf), "Sim 重启加载已保存停靠点");
+        c.checkNear(s2->home().x, targetHome.x, 1.5, "重启后停靠点 x 恢复");
+        c.checkNear(s2->home().y, targetHome.y, 1.5, "重启后停靠点 y 恢复");
+        c.checkNear(s2->root().x, targetHome.x, 2.0, "重启后猫根位置=持久化停靠点 x");
+        c.checkNear(s2->root().y, targetHome.y, 2.0, "重启后猫根位置=持久化停靠点 y");
     }
     // 右键长按毛线球完整流程
     {
@@ -1024,11 +1062,13 @@ inline void testStateSources(Ctx& c, const std::wstring& tmp) {
         c.check(after.find("--dock-hook qoder") != std::string::npos, "qoder hook 命令使用 --dock-hook qoder");
         auto r2 = state::qoderInstall(exe, dir);
         c.check(r2.ok && !r2.changed, "qoder hook 重复安装幂等");
+        // 安装后用户又改了 settings；卸载应优先还原安装前备份
+        state::writeTextFileAtomicW(settingsPath, after.substr(0, after.size() - 1) + ",\"postInstall\":true}");
         auto r3 = state::qoderUninstall(exe, dir);
         c.check(r3.ok && r3.changed, "qoder hook 卸载成功");
         std::string restored = state::readTextFileW(settingsPath);
-        c.check(!state::qoderHooksInstalled(restored, state::qoderHookCommand(state::wideToUtf8(exe))) &&
-                restored.find("user-hook") != std::string::npos && restored.find("--dock-hook") == std::string::npos, "qoder 卸载移除本 hook 且保留用户 hook");
+        c.check(restored == userSettings && !state::fileExistsW(settingsPath + L".catcursor-dock.bak"),
+                "qoder 卸载还原安装前备份（含用户 hook，丢弃安装后改动）");
         auto r4 = state::qoderUninstall(exe, dir);
         c.check(r4.ok && !r4.changed, "qoder hook 重复卸载幂等");
         // adapter
@@ -1072,10 +1112,13 @@ inline void testStateSources(Ctx& c, const std::wstring& tmp) {
         c.check(state::dshPluginCurrentlyInstalled(ddir), "dsh 安装后标记已安装");
         auto d2 = state::dshInstall(ddir);
         c.check(d2.ok && !d2.changed, "dsh 重复安装幂等");
+        // 安装后 patch 被追加内容；卸载应优先还原安装前备份
+        state::writeTextFileAtomicW(ddir + L"\\cordis.patch.yml", state::readTextFileW(ddir + L"\\cordis.patch.yml") + "# post-install-edit\n");
         auto d3 = state::dshUninstall(ddir);
         c.check(d3.ok && d3.changed, "dsh 卸载成功");
         c.check(!state::fileExistsW(ddir + L"\\catcursor-dock-status.mjs") && !state::dshPluginCurrentlyInstalled(ddir), "dsh 卸载移除插件");
-        c.check(state::readTextFileW(ddir + L"\\cordis.patch.yml").find("other-plugin") != std::string::npos, "dsh 卸载保留用户 patch");
+        c.check(state::readTextFileW(ddir + L"\\cordis.patch.yml") == userPatch && !state::fileExistsW(ddir + L"\\cordis.patch.yml.catcursor-dock.bak"),
+                "dsh 卸载还原安装前备份（保留用户 patch，丢弃安装后改动）");
         auto d4 = state::dshUninstall(ddir);
         c.check(d4.ok && !d4.changed, "dsh 重复卸载幂等");
     }
@@ -1120,6 +1163,7 @@ inline int runDockSelfTest(HINSTANCE hInst) {
     env.set(L"CATCURSOR_DOCK_OPENCODE_SERVICE", tmp + L"\\no_service.json");
     env.set(L"CATCURSOR_DOCK_SIM_FILE", tmp + L"\\sim_busy.txt");
     env.set(L"CATCURSOR_DOCK_PREFS", tmp + L"\\dock_prefs.txt");
+    env.set(L"CATCURSOR_DOCK_EVENTS", tmp + L"\\dock_events.log");
 
     testBehaviorPure(c);
     testGeometryAndSampling(c);
@@ -1281,6 +1325,21 @@ inline int runDockSelfTest(HINSTANCE hInst) {
         s.step(16.0);
         c.check(s.app.ext.phase == PetPhase::Busy, "寄主仍忙时松手后重新进入 Busy");
         s.app.ext.simBusy = false;
+    }
+    // Move 超时：强制触发 ME_Timeout -> 日志记录 + 重建控制器锚定 home
+    {
+        Sim s; std::wstring pf = freshPath(tmp, L"timeout_prefs.txt"); c.check(s.init(pf), "Sim init timeout");
+        s.app.ext.phase = PetPhase::OneShot; s.app.ext.oneShotIsMove = true;
+        s.app.ext.chooseAndStartMove(s.app, MoveKind::Run, false, s.now);
+        s.stepFor(300.0);
+        c.check(s.app.ext.move.active, "timeout probe move active");
+        s.app.ext.move.deadlineAt = s.now - 1.0;
+        s.step(16.0);
+        c.check(!s.app.ext.move.active && s.app.ext.phase == PetPhase::Idle && s.app.ext.move.lastTimedOut, "Move 超时后取消并重置到 Idle");
+        s.stepFor(100.0);
+        c.check(len(s.root() - s.home()) <= 2.5, "Move 超时后重建控制器锚定 home");
+        std::string evlog = state::readTextFileW(state::envW(L"CATCURSOR_DOCK_EVENTS"));
+        c.check(evlog.find("move_timeout") != std::string::npos, "Move 超时写入超时日志");
     }
     // CLI --dock-simulate-busy 文件接口（临时路径）
     {
