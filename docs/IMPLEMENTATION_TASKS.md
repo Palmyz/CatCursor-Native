@@ -264,17 +264,23 @@
 
 | 类型 | 巡航速度 V（DIP/s） | 说明 |
 | --- | --- | --- |
-| `walk` | 110–140 恒定（cap 140，不随档位提高） | 保持走步步频，不走快；远距离走路耗时长可接受 |
+| `walk` | 名义 110–140（cap 140，不随档位提高）；实际指针速度按方向步态校准（见下） | 保持走步步频，不走快；远距离走路耗时长可接受 |
 | `run` | `clamp(L/2, 205, capRun)`；capRun：小 230 / 中 230 / 大 320 / 全屏 440 | 下限 205 确保真正进入 Native Run 步态（runOn=185）；上限 440 留步频余量 |
 | `roll` | `clamp(L/2, 160, capRoll)`；capRoll：230 / 230 / 260 / 280 | 滚动速度不拉到失控；远距离滚动耗时长可接受 |
 | `yarn` | 同 run 公式/上下限（auto 档） | 去程追球阶段从鼻尖起步，球在目标点/按住时跟随指针；抱球 1.2–1.8s、淡出 0.95s 固定段 |
-| `PounceWiggle` | 蓄力 0.68s + 冲刺/奔跑按 run 公式（最低 230，capRun） | 摇完屁股后冲刺去目标 |
+| `PounceWiggle` | 蓄力 0.68s + 冲刺/奔跑按 run 公式（最低 230，capRun） | 开始时把合成指针一次性放到目标 P3 并保持（`lastStepDip=0`；Native 按世界距离判定 >85 才会摇完并 `startDash`），摇完屁股后冲刺去目标 |
 | `WallStretch` | run 公式（最低 205，capRun） | 随机去左/右边缘 + 4.6s 动作 + 随机回程 |
+
+**walk 步态校准（实现时实测确认）**
+
+- Native `TUNE_RUN_ON=185` 以步态单位 `K=rq_·TA` 计，屏幕 DIP/s 换算系数约 1.28–2.46（水平 1.28 / 垂直 2.46，随 scale 等比）。实测若 walk 直接按 110–140 DIP/s 驱动，斜向/垂直会进入 Run 状态（动作名是 walk 却跑起来）。
+- 因此 walk 的**指针实际推进速度**按当前曲线/回程直线切向做方向限速：`v_walk_actual = min(v_nominal·shape(p), 168 / KperV(dir, scale))`（水平约 131、垂直约 68 DIP/s；按进度形状 0.58→1→0.12 起步/收尾）。`walk` 名义公式仍记录为 `clamp(L/2,110,140)`，安全超时按最慢 66 DIP/s 估算 walk 腿时长；实测 walk 段始终处于 `walk` 步态（自测 `runFrames=0`）。
+- run 的屏幕巡航 205–440 DIP/s 对应 K≈263–564（水平）到更高，进入 `run` 步态无问题；roll 由 scroll 驱动不依赖步态阈值；PounceWiggle 用 Native `startDash` 冲刺。
 
 **回程规则：去程一个随机动画，回程再随机一个动画；回程只走直线**
 
 - **去程**：本回合随机抽到的 Move 动作（`walk / run / roll / yarn / PounceWiggle / WallStretch`）作为去程动画，走四点三次贝塞尔曲线到目标点（曲线生成见下；`WallStretch` 去随机左/右边缘）。
-- **回程**：到达目标/动作完成后，**独立再随机抽一个回程动画**，从目标点沿直线回停靠点；不要求与去程同类型，不按距离强制改类型、不设距离分段。
+- **回程**：到达目标/动作完成后，**独立再随机抽一个回程动画**，从目标点沿直线回停靠点；不要求与去程同类型，不按距离强制改类型、不设距离分段。回程端点用鼻尖偏移补偿 `home + noseOffset(q_dir)`；到点 Settle 残余 ≤2 DIP（最多 1.4s，超时重建控制器锚定 home）。
   - **回程动画池 = `walk / run / roll`**（3 项均匀随机）；**去掉 `yarn` 回程**——没有球的 yarn 就只是普通的走/跑，和 walk/run 重复、没有存在意义，去程的追球/抱球/淡出已经完整结束。
   - `PounceWiggle`、`WallStretch` 是一次性/特殊去程动作，**不作为回程动画**；它们完成后回程也从 `walk / run / roll` 里随机（直接按回程动作走直线，不再蓄力/扒墙）。
   - （可选扩展，默认不做：如果以后想要“摇屁股扑回来”，可把 `PounceWiggle` 加进回程池；`WallStretch` 永远只做去程。）
@@ -292,7 +298,7 @@
 - Native 步态阈值：`TUNE_WALK_ON=20`、`TUNE_RUN_ON=185`、`TUNE_RUN_OFF=130`、`TUNE_JUMP_PX=150`。
 - Walk 步态步频上限约 `rq_≈173`（stride 40 × ease 2.4 × 1.8）；Run 步频上限约 `rq_≈522`（stride 100 × ease 2.9 × 1.8）。因此 walk 巡航 ≤140、run 巡航 ≤440 不会出现明显滑步；**不要再提高上限 >460**（除非同时改 Native 步态 cadence，会触碰动画内核，不建议）。roll 用 scroll 映射，速度上限保持 ≤280。
 - 合成指针必须每帧连续推进（`V*dt`）：60Hz 下 440 DIP/s ≈ 7.3 DIP/帧，30Hz 下 ≈ 14.5 DIP/帧，远小于 150 的 jump 阈值；**绝不能直接把目标点/远点传给 `pointerMove`**（会触发 `jumped` / dash、位置瞬移和步态重置）。按曲线弧长查表推进代理点（旧项目 25 点/24 段折线二分查表即可）；回程直线同样逐帧推进。
-- 加速曲线沿用 CC4W-35；run 最低 205 起步速度约 119，几帧内超过 185 进入 Run（`--dock-self-test` 探针需检查 run 段 `state=="run"`；若 Native 阈值下进不去，可微调下限到 215–230 并记录）。
+- 加速曲线沿用 CC4W-35；run 最低 205 起步速度约 119，按步态单位数帧内超过 185 进入 Run（`--dock-self-test` 已实测 run 段 `state=="run"`；walk 已按上条方向校准保持 walk 步态）。
 - Roll：按 leg 进度驱动 `scroll()`，强度映射沿用旧项目（缓入→保持→到点前 0.35s 停止输入收尾），不加大滚动速率上限，只延长 leg 时间。
 - 多显示器/DPI：R 与所有距离都按停靠显示器工作区的 **DIP** 计算；DPI/显示器变化后停靠点先夹紧再重算 R；拖动停靠点后（Idle 时）立即按新停靠点计算。
 
@@ -339,11 +345,11 @@
   - 右键按住过程中 状态源变忙：先完成/等待松开与 drop（不打断正在进行的右键流程），然后进入 Busy；空闲后的 Sleep 计时重置。若用户一直按着不松，Busy 等待（保持与旧项目 `busyGap` 等待 `!rightDown_ && !rightSpawned_` 一致）；可加“按住超过 ~10s 自动取消”保护可另行确认（默认不自动取消）。
   - 球窗口点击穿透、显示/隐藏、淡出与 Busy yarn 共用同一套 `YarnSession`/毛线球窗口逻辑（不要两套并行窗口）。
 - **速度/动画注意**：
-  - 目标 660 DIP/s（旧项目值）；在 Native 上用 run 步态探针验证是否脚滑/超过可跟随上限；若 660 出现明显打滑，则在 440–660 间标定一个不滑步的最高值（例如 520–560）并写入 `docs/ACTIONS.md`/实测记录；
+  - 目标 660 DIP/s（旧项目值，按猫缩放等比：`660 × (scale/0.78)`，默认 78 尺寸=660、小=465、大=981）；已在 Native 上实测能进入真实 `run` 步态并满足 ≤145 DIP/帧，保留 660 并在 `docs/ACTIONS.md` 记录；若后续实机仍觉打滑可在 440–660 间降档并同步文档；
   - 合成指针每帧连续推进（60Hz 下 660 DIP/s ≈ 11 DIP/帧 < 150 jump 阈值）；合成指针速度需超过 Native `runOn=185` 才能进入 run；起步沿旧曲线从鼻尖朝向球心（用每帧受限朝向/限速，勿一帧瞬移）；
   - 球与指针、猫身全部夹在当前显示器工作区的锚点边界内；跨显示器先按本屏夹紧；DPI 变化/多屏行为在自测中覆盖。
 
-**验收（加入 H2/H4 自测）**
+**验收（加入 H2/H4 自测；H4 已实现并实测通过）**
 
 - 右键短按 <0.25s → `pawRight`；按住 ≥0.25s → 出球并追逐；Sleep/Busy/宿主动作中右键长按不触发出球；
 - 追逐过程中球在光标/按下点（不被吸向猫爪），猫走真实 walk→run，单帧位移有界、无瞬移、不裁切；球靠近时 proxy 到点 + 鼻尖进入 34×scale + gait idle 后 `grab` 抱球；
@@ -519,7 +525,7 @@ dockY=...
 - **目标**：实现 `walk / run / roll / yarn / PounceWiggle / WallStretch` 的 Move 驱动与回停靠，并接入 Busy 池与点击随机；同时实现 §3.9 右键长按毛线球追逐（复用同一套 `YarnSession` / 毛线球窗口与追逐逻辑）。
 - **修改**：`src/dock/move_driver.h`（含 `YarnSession`：Busy 自动 yarn 与右键长按 yarn 共用）、`driver.h`、`behavior.h`、`src/cat_controller.h`（若需 WallStretch 方向入口）、`selftest.h`。
 - **规格**：§3.2 + §3.7（四档移动范围 `busyMoveRange` 的 R、最小距离 `L_min=min(140,0.6R)`（PounceWiggle 提高）、目标距离 `[L_min,R]`/全屏工作区、无单动作上限、P0–P3 直径圆内随机 P1/P2 的四点三次贝塞尔（§3.7 曲线生成）、去程为本回合抽到的 Move 动作、回程独立随机自 walk/run/roll 回程池且仅直线、速度上限/步态安全、按理论时长计算的安全超时）+ §3.9（右键长按：0.25s 计时、按下点出球、660 DIP/s 限速代理追球、`grab` 抱球、松开 `drop` 物理/900ms 淡出、停在原地并更新停靠点、屏蔽与 Busy 等待、动画标定）；参考旧项目 `pet_behavior.h` 的 `moveActionNames / moveCruiseSpeedForLength / moveLegDuration / bezierProgressFactor / sleepSecondsFromUnit` 与 `app_behavior.cpp` 的 Beziers/`pickRoamTarget`/`pickYarnTarget`/`advanceHostLeg`/`updateDockAfterChase` 及 `app_input.cpp` 的 `handleGlobalRightDown/Up`、`app.cpp` 右键 0.25s 放球逻辑；在 Native 上用合成指针 + `cat_controller` 现有 follow/`scroll`/`grab/drop` 实现，不复制动画内核；每个 Busy Move 结束位置回到 `home`（必要时重建控制器复位），右键长按 yarn 结束则更新停靠点为当前猫位置；WallStretch：先走到**随机左/右**屏边缘（贴边）→触发 4.6s → 随机回程动画直线走回；`PounceWiggle`：0.68s 蓄力+冲刺去目标→随机回程动画直线归位。`yarn` 复用现有 `YarnBall` + 毛线球窗口渲染（见 `main.cpp::renderFrame` 毛线球绘制逻辑，需让扩展驱动其显示/物理/淡出）。
-- **验收**：`--dock-self-test` 用模拟指针/状态验证 Move 状态机、曲线长度/速度、四档范围的 R 与目标距离 `[L_min,R]`（L_min=min(140,0.6R)、PounceWiggle 单独下限、全屏目标在 work area 内且≥L_min、无单动作距离上限）、去程四点三次贝塞尔（P1/P2 圆∩安全区、x/t 采样、符号随机、越界重采、曲线不出安全区、角度/弧深统计）、去程=抽到的 Move 动作、回程独立随机自 walk/run/roll 且回程直线（不含 yarn）、速度 cap、按理论时长安全超时（长距离不误超时）、单帧位移有界（<150 且无瞬移）、run 段真实处于 `run` 步态、不滑步、归位误差、`wallStretch` 不受 R 限制且随机左/右边缘方向正确、`PounceWiggle` 后接跑、`yarn` 不中断；**右键长按：<0.25s 短按→pawRight；≥0.25s 出球并追（球不吸向爪、proxy 到点+鼻尖≤34×scale+gait idle 才 grab）、移动中球跟随指针且夹在当前屏工作区、松开 drop 淡出 0.9s、猫停在当前位置并持久化新停靠点、Busy 等待按住流程结束**；多 DPI/显示器下边界夹紧；手动 `--dock-simulate-busy 1` 逐档验证 6 项画面自然且均回到停靠点；Busy 16 项完整洗牌循环运行 2–3 分钟无卡死；右键长按追球/抱球/松手/重启记忆手动验证。若实测 run 步态阈值/上限或 660 追球速度有偏差，调整并同步更新 §3.7/§3.9 文档。
+- **验收**：`--dock-self-test` 用模拟指针/状态验证 Move 状态机、曲线长度/速度（含 walk 方向校准保持 walk 步态、run 段真实 run）、四档范围的 R 与目标距离 `[L_min,R]`（L_min=min(140,0.6R)、PounceWiggle 单独下限、全屏目标在 work area 内且≥L_min、无单动作距离上限）、去程四点三次贝塞尔（P1/P2 圆∩安全区、x/t 采样、符号随机、越界重采、曲线不出安全区、角度/弧深统计）、去程=抽到的 Move 动作、回程独立随机自 walk/run/roll 且回程直线（不含 yarn）、速度 cap、按理论时长安全超时（长距离不误超时）、单帧位移有界（<150 且无瞬移）、run 段真实处于 `run` 步态、不滑步、归位误差、`wallStretch` 不受 R 限制且随机左/右边缘方向正确、`PounceWiggle` 后接跑、`yarn` 不中断；**右键长按：<0.25s 短按→pawRight；≥0.25s 出球并追（球不吸向爪、proxy 到点+鼻尖≤34×scale+gait idle 才 grab）、移动中球跟随指针且夹在当前屏工作区、松开 drop 淡出 0.9s、猫停在当前位置并持久化新停靠点、Busy 等待按住流程结束**；多 DPI/显示器下边界夹紧；手动 `--dock-simulate-busy 1` 逐档验证 6 项画面自然且均回到停靠点；Busy 16 项完整洗牌循环运行 2–3 分钟无卡死；右键长按追球/抱球/松手/重启记忆手动验证。若实测 run 步态阈值/上限或 660 追球速度有偏差，调整并同步更新 §3.7/§3.9 文档。
 
 ### H5 — 状态聚合、安装器与后台轮询
 

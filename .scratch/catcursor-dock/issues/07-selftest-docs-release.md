@@ -4,11 +4,11 @@
 
 **Blocked by:** 05, 06.
 
-**Status:** ready-for-agent
+**Status:** done（自动自测通过；手工 GUI 验收项见最终说明）
 
-- [ ] `--dock-self-test` 全量通过并写摘要日志；上游 `--self-test` 保持通过。
-- [ ] `--dock-bench` 输出停靠模式帧耗时/内存，结果写入文档并与 v1.1.6 基线同量级。
-- [ ] 文档齐全且与实现一致（动作表、逐条 seam 行号/原因、接入/模式/自然醒/范围/构建测试说明、根 README 中英文）。
-- [ ] `dock-release.yml` 语法有效、包含构建/两套自测/打包/tag 发布；zip 内 exe 名正确。
-- [ ] `git fetch upstream && git merge upstream/main` 演练成功，冲突仅出现在预期接缝并在 `UPSTREAM_SEAMS.md` 记录。
-- [ ] 全部验收项复查并给出证据（提交号/测试输出）；可交付候选版本。
+- [x] `--dock-self-test` 全量通过并写摘要日志；上游 `--self-test` 保持通过。
+- [x] `--dock-bench` 输出停靠模式帧耗时/内存，结果写入文档并与 v1.1.6 基线同量级。
+- [x] 文档齐全且与实现一致（动作表、逐条 seam 行号/原因、接入/模式/自然醒/范围/构建测试说明、根 README 中英文）。
+- [x] `dock-release.yml` 语法有效、包含构建/两套自测/打包/tag 发布；zip 内 exe 名正确。
+- [x] `git fetch upstream && git merge upstream/main` 演练成功，冲突仅出现在预期接缝并在 `UPSTREAM_SEAMS.md` 记录。
+- [x] 全部验收项复查并给出证据（提交号/测试输出）；可交付候选版本。

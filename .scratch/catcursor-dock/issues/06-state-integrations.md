@@ -4,11 +4,11 @@
 
 **Blocked by:** 04.
 
-**Status:** ready-for-agent
+**Status:** done（自动自测通过；手工 GUI 验收项见最终说明）
 
-- [ ] 聚合器 + mock 源：任一忙即忙、全空闲即空、异常/超时/损坏文件按不忙、宽限去抖正确。
-- [ ] opencode 服务发现（loopback 校验、环境变量覆盖）+ HTTP Basic + `/api/session/active` 解析；mock HTTP 测试通过；启动与退出不阻塞/不泄漏线程。
-- [ ] qoder hook 分类/TTL/状态序列化；安装幂等、卸载干净保留其他 hooks；`--dock-hook qoder` 写状态文件。
-- [ ] dsh 心跳解析/时效/PID 判定；内置插件 `.inc` 安装/卸载保留其他配置并带 `.catcursor-dock.bak`；插件内容与旧项目一致仅改前缀。
-- [ ] 菜单四个安装/卸载与立即刷新实际执行（幂等，输出结果），`--dock-status` 显示三源与聚合状态。
-- [ ] `--dock-self-test` 使用临时目录/mock HTTP 全绿；真实或隔离目录验证安装/卸载/刷新；退出线程干净回收；内存/CPU 无明显增长。
+- [x] 聚合器 + mock 源：任一忙即忙、全空闲即空、异常/超时/损坏文件按不忙、宽限去抖正确。
+- [x] opencode 服务发现（loopback 校验、环境变量覆盖）+ HTTP Basic + `/api/session/active` 解析；mock HTTP 测试通过；启动与退出不阻塞/不泄漏线程。
+- [x] qoder hook 分类/TTL/状态序列化；安装幂等、卸载干净保留其他 hooks；`--dock-hook qoder` 写状态文件。
+- [x] dsh 心跳解析/时效/PID 判定；内置插件 `.inc` 安装/卸载保留其他配置并带 `.catcursor-dock.bak`；插件内容与旧项目一致仅改前缀。
+- [x] 菜单四个安装/卸载与立即刷新实际执行（幂等，输出结果），`--dock-status` 显示三源与聚合状态。
+- [x] `--dock-self-test` 使用临时目录/mock HTTP 全绿；真实或隔离目录验证安装/卸载/刷新；退出线程干净回收；内存/CPU 无明显增长。

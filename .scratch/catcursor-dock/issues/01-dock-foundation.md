@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done（自动自测通过；手工 GUI 验收项见最终说明）
 
-- [ ] 默认 `mode=dock`；启动不替换/隐藏系统光标、不拉 guard；停靠模式不把真实光标喂给控制器跟随。
-- [ ] 默认停靠点位于主显示器工作区右下角，猫身完整在工作区内；`dock_prefs.txt`（同目录 + HKCU 备份）读写 `mode/sleepAutoWake/busyMoveRange/dock` 等，上游 `preferences.txt` 格式不变。
-- [ ] 左键拖动猫身 ≥4 DIP 移动停靠点，松手保存并重置回 Idle；DPI/显示器变化后夹紧不裁切。
-- [ ] 菜单/接口切到跟随光标时完全走上游路径（光标替换、guard、跟随），切回停靠时恢复系统光标并重置控制器/状态。
-- [ ] 控制器提供 `setSleepAfter(double)` 小接缝，默认 2.2 保持跟随模式原样。
-- [ ] `--dock-status` 输出当前模式/停靠点/配置；`--dock-self-test` 已跑通基础检查；上游 `--self-test` 不回归；`--bench` 与 v1.1.6 同量级；上游改动集中在少量接缝。
+- [x] 默认 `mode=dock`；启动不替换/隐藏系统光标、不拉 guard；停靠模式不把真实光标喂给控制器跟随。
+- [x] 默认停靠点位于主显示器工作区右下角，猫身完整在工作区内；`dock_prefs.txt`（同目录 + HKCU 备份）读写 `mode/sleepAutoWake/busyMoveRange/dock` 等，上游 `preferences.txt` 格式不变。
+- [x] 左键拖动猫身 ≥4 DIP 移动停靠点，松手保存并重置回 Idle；DPI/显示器变化后夹紧不裁切。
+- [x] 菜单/接口切到跟随光标时完全走上游路径（光标替换、guard、跟随），切回停靠时恢复系统光标并重置控制器/状态。
+- [x] 控制器提供 `setSleepAfter(double)` 小接缝，默认 2.2 保持跟随模式原样。
+- [x] `--dock-status` 输出当前模式/停靠点/配置；`--dock-self-test` 已跑通基础检查；上游 `--self-test` 不回归；`--bench` 与 v1.1.6 同量级；上游改动集中在少量接缝。

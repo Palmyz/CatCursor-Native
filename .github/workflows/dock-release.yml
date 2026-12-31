@@ -1,0 +1,119 @@
+name: Dock Release (Windows x64)
+
+on:
+  push:
+    branches: [dock-core]
+    tags: ['dock-v*']
+  pull_request:
+    branches: [dock-core]
+    paths:
+      - 'src/**'
+      - 'build.ps1'
+      - 'docs/**'
+      - '.github/workflows/dock-release.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: dock-build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows x64 (MSVC) · build + self-tests + package
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Build CatCursor.exe (MSVC C++20, build.ps1 untouched)
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith('dock-v')) {
+            $env:APP_VERSION = $env:GITHUB_REF_NAME.Substring(6)
+          }
+          powershell -ExecutionPolicy Bypass -File .\build.ps1
+
+      - name: Run upstream self-test (follow mode regression)
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath .\CatCursor.exe -ArgumentList '--self-test' -Wait -PassThru
+          if (Test-Path .\test.log) { Get-Content .\test.log }
+          if ($proc.ExitCode -ne 0) { throw "upstream --self-test failed with exit code $($proc.ExitCode)" }
+
+      - name: Run dock self-test
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath .\CatCursor.exe -ArgumentList '--dock-self-test' -Wait -PassThru
+          if (Test-Path .\dock_test.log) { Get-Content .\dock_test.log }
+          if ($proc.ExitCode -ne 0) { throw "dock --dock-self-test failed with exit code $($proc.ExitCode)" }
+
+      - name: Run dock bench (2s) and show summary
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath .\CatCursor.exe -ArgumentList '--dock-bench','2' -Wait -PassThru
+          if (Test-Path .\dock_bench.log) { Get-Content .\dock_bench.log }
+          if ($proc.ExitCode -ne 0) { throw "dock --dock-bench failed with exit code $($proc.ExitCode)" }
+
+      - name: Package CatCursor-Native-Windows-x64.zip
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          New-Item -ItemType Directory -Force -Path dist_dock | Out-Null
+          Copy-Item .\CatCursor.exe, .\恢复系统指针.bat, .\LICENSE, .\LICENSE-upstream.txt dist_dock\
+          New-Item -ItemType Directory -Force -Path dist_dock\docs | Out-Null
+          Copy-Item .\docs\README.md, .\docs\ACTIONS.md, .\docs\UPSTREAM_SEAMS.md, .\docs\IMPLEMENTATION_TASKS.md dist_dock\docs\
+          $zipPath = Join-Path (Get-Location).Path 'CatCursor-Native-Windows-x64.zip'
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            (Resolve-Path .\dist_dock).Path,
+            $zipPath,
+            [System.IO.Compression.CompressionLevel]::Optimal,
+            $false,
+            [System.Text.Encoding]::UTF8
+          )
+          $za = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            $names = @($za.Entries | ForEach-Object { $_.FullName })
+            $names | ForEach-Object { Write-Host "ZIP entry: $_" }
+            if ($names -notcontains 'CatCursor.exe') { throw 'ZIP missing CatCursor.exe' }
+            if ($names -notcontains '恢复系统指针.bat') { throw 'UTF-8 filename verification failed for 恢复系统指针.bat' }
+          } finally {
+            $za.Dispose()
+          }
+          Get-Item $zipPath
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: CatCursor-Native-Windows-x64
+          path: CatCursor-Native-Windows-x64.zip
+
+  release:
+    name: Publish GitHub Release (dock-v* tag only)
+    needs: [build-windows]
+    if: startsWith(github.ref, 'refs/tags/dock-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: CatCursor-Native-Windows-x64
+          path: release-assets
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/CatCursor-Native-Windows-x64.zip --clobber
+          else
+            gh release create "$TAG" release-assets/CatCursor-Native-Windows-x64.zip \
+              --title "CatCursor Dock $TAG" \
+              --generate-notes
+          fi

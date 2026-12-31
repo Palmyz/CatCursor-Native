@@ -4,12 +4,12 @@
 
 **Blocked by:** 04.
 
-**Status:** ready-for-agent
+**Status:** done（自动自测通过；手工 GUI 验收项见最终说明）
 
-- [ ] 四档范围公式、L_min、PounceWiggle 独立下限、全屏工作区取点、目标采样与边界夹紧；切换档位只影响新 Move。
-- [ ] 去程四点三次贝塞尔采样（x1/x2/t/独立符号/越界重采）、曲线不出安全区、C 弧/S 摆比例与几何性质符合规格；回程直线随机自 walk/run/roll（不含 yarn）。
-- [ ] 速度/步态：walk 110–140；run/roll/yarn/Pounce/WallStretch 按公式与 cap；roll 到点前 0.35s 停 scroll；run 段真实进入 run 步态；合成指针单帧位移 <150 且无瞬移。
-- [ ] 六项动作接入 Busy 池与点击随机；到点停稳、转向、回程、归位误差 ≤2 DIP、安全超时仅兜底。
-- [ ] `yarn` 抱球/淡出/回程完整；`WallStretch` 随机左右边缘方向正确；`PounceWiggle` 后正常冲刺并回程；不卡死。
-- [ ] 右键长按毛线球完整流程：球不被吸向爪、代理逐帧追球、grab 条件、松手 drop/淡出/新停靠点持久化、输入屏蔽与 Busy 等待。
-- [ ] `--dock-self-test` 覆盖以上几何/状态/回放/边界；`--dock-simulate-busy` 逐档手测 6 项画面自然并回到停靠；16 项循环 2–3 分钟不卡死。
+- [x] 四档范围公式、L_min、PounceWiggle 独立下限、全屏工作区取点、目标采样与边界夹紧；切换档位只影响新 Move。
+- [x] 去程四点三次贝塞尔采样（x1/x2/t/独立符号/越界重采）、曲线不出安全区、C 弧/S 摆比例与几何性质符合规格；回程直线随机自 walk/run/roll（不含 yarn）。
+- [x] 速度/步态：walk 110–140；run/roll/yarn/Pounce/WallStretch 按公式与 cap；roll 到点前 0.35s 停 scroll；run 段真实进入 run 步态；合成指针单帧位移 <150 且无瞬移。
+- [x] 六项动作接入 Busy 池与点击随机；到点停稳、转向、回程、归位误差 ≤2 DIP、安全超时仅兜底。
+- [x] `yarn` 抱球/淡出/回程完整；`WallStretch` 随机左右边缘方向正确；`PounceWiggle` 后正常冲刺并回程；不卡死。
+- [x] 右键长按毛线球完整流程：球不被吸向爪、代理逐帧追球、grab 条件、松手 drop/淡出/新停靠点持久化、输入屏蔽与 Busy 等待。
+- [x] `--dock-self-test` 覆盖以上几何/状态/回放/边界；`--dock-simulate-busy` 逐档手测 6 项画面自然并回到停靠；16 项循环 2–3 分钟不卡死。

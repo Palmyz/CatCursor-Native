@@ -17,6 +17,17 @@ Inspired by [SpaceX-Vision/CatCursor](https://github.com/SpaceX-Vision/CatCursor
 
 ---
 
+## Dock Mode Extension (dock-core, this fork)
+
+> This fork (`Palmyz/CatCursor-Native`, branch `dock-core`) keeps everything from upstream v1.1.6 and the full follow-cursor mode, but **defaults to Dock Mode**: the cat stays docked at a remembered corner of the desktop, **never replaces the system cursor and does not chase the mouse**. Optional integrations read opencode / qoder / dsh busy state; everything works without installing any integration.
+
+- **Dock Mode (default, `mode=dock`)**: native Windows cursor untouched, no guard process; classic interactions (left/right/middle paw, triple-click meow, wheel roll, system-loading spinner, clipboard note, file-drag push / window-resize tug, head-boop startle, taskbar perch, edge WallStretch, auto-sit) still play **in place** while idle; 60s idle → `lieDown → sleep`; wake via cat click / status source busy / random 60–600s auto-wake (toggleable) with the full 2.8s Wake.
+- **Busy action loop**: any busy source drives a uniform 16-item shuffle bag (10 in-place + 6 Move actions). Move actions use a synthetic pointer to drive Native gaits along a random 4-point cubic Bézier (Thales circle ∩ safe screen rect) within the Small / Medium / Large / Fullscreen busy-move range, then return home along a straight line with an independently random `walk/run/roll`. The same bag powers click-the-cat random actions.
+- **Right-hold yarn**: short right click → pawRight; hold ≥0.25s drops a yarn ball at the press point (ball follows the pointer while held), the cat chases and grabs it; release drops/throws it with a 0.9s fade and saves the cat's current position as the new dock point.
+- **Menu**: reuses upstream `LiquidGlassMenu`; only adds “Mode”, “Integrations”, and “Busy Move Range” + “Auto-Wake from Sleep (1–10 min random)” inside Settings. All existing menu items and settings are unchanged.
+- **Follow Cursor**: switch in the menu to get the exact upstream behavior (cursor replacement, guard, chasing, all easter eggs).
+- **Build/tests**: `build.ps1` untouched; new `.github/workflows/dock-release.yml` builds `CatCursor-Native-Windows-x64.zip` (still containing `CatCursor.exe`) and runs upstream `--self-test` + `--dock-self-test`. Extra CLIs: `--dock-self-test`, `--dock-bench`, `--dock-status`, `--dock-install|uninstall`, `--dock-hook`, `--dock-simulate-busy`. See **[docs/README.md](docs/README.md)** (Chinese), `docs/ACTIONS.md`, `docs/UPSTREAM_SEAMS.md`.
+
 ## Architecture & Performance Comparison
 
 Windows and macOS share the exact same **pure C++20 software rendering pipeline and 22-clip state machine** (`canvas2d.h`, `cat_pose.h`, `cat_clips.h`, `cat_rig.h`, `cat_controller.h`, `yarn.h`, `laser.h`):

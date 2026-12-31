@@ -17,6 +17,17 @@
 
 ---
 
+## 停靠模式扩展（dock-core，本 fork 新增）
+
+> 本 fork（`Palmyz/CatCursor-Native`，分支 `dock-core`）在保留上游 v1.1.6 全部能力与跟随光标模式的基础上，**默认改为停靠模式**：猫固定在桌面角落（可拖动记忆），**不替换系统光标、不跟随鼠标**；可选联动 opencode / qoder / dsh 状态。不安装任何状态源也完全正常使用。
+
+- **停靠模式（默认，`mode=dock`）**：不替换光标、不启 guard；桌面左/右/中键、三连击、滚轮、系统忙 loading、复制/粘贴纸条、拖文件/缩放 stretch、猫头惊吓、趴边、WallStretch 边缘彩蛋、自动 sit 全部按原版**原地**生效；60s 长空闲 `lieDown → sleep`，点击猫身 / 状态源变忙 / 60–600s 随机自然醒（菜单可关）统一完整 2.8s Wake。
+- **Busy 动作循环**：状态源（opencode / qoder / dsh 任一忙）驱动 16 项均匀洗牌袋（原地 10 项 + Move 6 项）；Move 用合成指针驱动 Native 真实步态，沿随机 4 点三次贝塞尔曲线在「小/中/大/全屏」忙碌移动范围内移动并随机 `walk/run/roll` 直线回停靠；同池也用于点击猫身随机动作。
+- **右键毛线球**：短按 <0.25s 出爪；按住 ≥0.25s 在按下点放球，按住时球跟随指针，猫追逐并抱球，松开抛出淡出 0.9s 并把当前位置保存为新停靠点。
+- **菜单**：复用原版 `LiquidGlassMenu`，仅新增「模式」「集成」与设置里的「忙碌移动范围」「睡眠自然醒（1–10 分钟随机）」；原版菜单/设置/快捷键行为不动。
+- **跟随光标**：菜单切回后与上游原版完全一致（光标替换、guard、跟随、全部彩蛋）。
+- **构建/自测**：`build.ps1` 不动；新增 `.github/workflows/dock-release.yml`（`CatCursor-Native-Windows-x64.zip`，内部仍是 `CatCursor.exe`）与 `--dock-self-test` / `--dock-bench` / `--dock-status` / `--dock-install|uninstall` / `--dock-hook` / `--dock-simulate-busy`。详见 **[docs/README.md](docs/README.md)**、[docs/ACTIONS.md](docs/ACTIONS.md)、[docs/UPSTREAM_SEAMS.md](docs/UPSTREAM_SEAMS.md)。
+
 ## 核心架构与性能对比
 
 Windows 与 macOS 共享同一套纯 **C++20 核心渲染引擎与 22 动作状态机**（`canvas2d.h`、`cat_pose.h`、`cat_clips.h`、`cat_rig.h`、`cat_controller.h`、`yarn.h`、`laser.h`）：
