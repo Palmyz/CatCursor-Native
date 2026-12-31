@@ -143,9 +143,11 @@ Classic 模式全部原样。
 | 唤醒动画 | 统一完整 `Wake` **2.8s**（`trigger(ClipId::Wake)` 完整版） |
 | 屏蔽 | Sleep 期间不响应指针移动、桌面点击、滚轮、音量、剪贴板、系统忙光标、惊吓/趴边/墙边等一切其他交互（Busy 期间同样屏蔽 A 类外部触发与猫身点击随机） |
 | 醒后 | Busy 唤醒的：Wake 完 → 进 Busy（不播 BigStretch）；点击/自然醒的：Wake 完 → Idle（重置 idle 计时）；若此时 Harness 恰好忙则进 Busy |
-| BigStretch | 原版“完整 Wake 播完后自动接 BigStretch”保留：Idle 醒来且 `funAnims` 开启、无移动时会接；Busy 直接接管时不接。也作为 Busy 原地随机池成员（显式 `trigger`） |
+| BigStretch | **原版 Wake 后伸懒腰（归 C 类 / Wake 后继动作，保留原版触发）**：完整 Wake 播完后、醒来去 Idle 且用户 `funAnimations` 开启、未移动、冷却 16s 到点时会自动接 1.05s 弓背大懒腰，再回 Idle（偶发轻喵）。Busy 唤醒的 Wake 不接。**同时加入 D 类 Busy 原地随机池**（显式 `trigger` 可直接播放） |
 
-- Sleep 中把 `ctrl->setFunAnimations(false)`（屏蔽系统忙/剪贴板等自动唤醒），触发 Wake 前恢复（或扩展直接显式触发，不再依赖原版判断）。
+- Sleep/Wake 期间保持 `ctrl->setFunAnimations(false)`（屏蔽系统忙/剪贴板等自动唤醒与干扰）。Wake 结束时按去向处理 `funAnims`：
+  - 去 **Busy**：保持 `false`，由 Busy 调度器接管，**不播** BigStretch；
+  - 去 **Idle**（点击唤醒 / 自然醒 / 醒来时 Harness 已空闲）：在 Wake 完成判定前恢复用户 `funAnimations` 设置，让原版 Wake→BigStretch 自动衔接生效（用户关闭趣味彩蛋则不接）；若时序上不好卡点，可在 Wake 播完回 Idle 后由扩展显式 `trigger(ClipId::BigStretch)`（仅当用户开启了 `funAnimations` 且未移动时，用于等价实现原版衔接），随后回到 Idle。
 - 自然醒计时只在真正进入 `sleep` 状态后开始；`lieDown` 阶段按进入流程处理。
 
 ### 3.4 D 类：Busy 原地随机池（10 项）
