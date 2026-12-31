@@ -9,6 +9,7 @@
 #include <cmath>
 #include <algorithm>
 #include <fstream>
+#include "../pet_core/tests.h"
 
 namespace cat {
 namespace dock {
@@ -816,13 +817,13 @@ inline void testIdleInteractions(Ctx& c, const std::wstring& tmp) {
         bool proxyMoved = false; double maxStep = 0;
         bool sawRunChase = false, sawWalkChase = false;
         Vec2 prevRoot = s.root();
-        Vec2 proxyStart = s.app.ext.proxy;
+        Vec2 proxyStart = s.app.ext.proxyChaser.proxy;
         for (int i = 0; i < 30; ++i) {
             if (i < 15) { cursor = pressDip + Vec2{static_cast<double>(i) * 4.0, -static_cast<double>(i) * 2.0}; s.moveMouse(cursor); }
             s.step(16.0);
             maxStep = std::max(maxStep, len(s.root() - prevRoot));
             prevRoot = s.root();
-            if (len(s.app.ext.proxy - proxyStart) > 5.0) proxyMoved = true;
+            if (len(s.app.ext.proxyChaser.proxy - proxyStart) > 5.0) proxyMoved = true;
             if (s.app.ext.hasFrame) {
                 if (std::strcmp(s.app.ext.frame.state, "run") == 0) sawRunChase = true;
                 if (std::strcmp(s.app.ext.frame.state, "walk") == 0) sawWalkChase = true;
@@ -831,7 +832,7 @@ inline void testIdleInteractions(Ctx& c, const std::wstring& tmp) {
                 const Vec2 b{s.app.yarn.x, s.app.yarn.z * cat::YarnBall::SE - s.app.yarn.r * cat::YarnBall::CE};
                 const Vec2 want = s.app.ext.geom.targetRect.clamp(cursor);
                 c.check(len(b - want) <= 2.0, "右键毛线球：按住移动时球跟随指针");
-                c.check(len(b - s.app.ext.proxy) > 20.0 || len(s.app.ext.proxy - want) < 1.0, "右键毛线球：球留在指针处不被吸向猫爪");
+                c.check(len(b - s.app.ext.proxyChaser.proxy) > 20.0 || len(s.app.ext.proxyChaser.proxy - want) < 1.0, "右键毛线球：球留在指针处不被吸向猫爪");
             }
         }
         c.check(proxyMoved, "右键毛线球：合成指针代理追球移动");
@@ -1438,6 +1439,7 @@ inline int runDockSelfTest(HINSTANCE hInst) {
     env.set(L"CATCURSOR_DOCK_EVENTS", tmp + L"\\dock_events.log");
 
     testBehaviorPure(c);
+    petcore::tests::runAll([&](bool ok, const char* name) { c.check(ok, name); });
     testGeometryAndSampling(c);
 
     // ---------- H0：默认停靠 / 固定 / 拖动 / 模式切换 / setSleepAfter ----------

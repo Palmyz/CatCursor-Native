@@ -13,119 +13,6 @@
 namespace cat {
 namespace dock {
 
-struct Bezier4 {
-    Vec2 p0{}, p1{}, p2{}, p3{};
-    std::vector<Vec2> pts;
-    std::vector<double> cum;
-    double length = 0.0;
-
-    void setLine(Vec2 a, Vec2 b) {
-        p0 = a;
-        p3 = b;
-        p1 = lerp(a, b, 1.0 / 3.0);
-        p2 = lerp(a, b, 2.0 / 3.0);
-        build(48);
-    }
-    void build(int segments = 48) {
-        const int n = std::max(8, segments);
-        pts.resize(static_cast<size_t>(n) + 1);
-        cum.assign(static_cast<size_t>(n) + 1, 0.0);
-        for (int i = 0; i <= n; ++i) {
-            const double t = static_cast<double>(i) / static_cast<double>(n);
-            const double mt = 1.0 - t;
-            const double b0 = mt * mt * mt, b1 = 3.0 * mt * mt * t, b2 = 3.0 * mt * t * t, b3 = t * t * t;
-            Vec2 p{p0.x * b0 + p1.x * b1 + p2.x * b2 + p3.x * b3,
-                   p0.y * b0 + p1.y * b1 + p2.y * b2 + p3.y * b3};
-            pts[static_cast<size_t>(i)] = p;
-            if (i > 0) {
-                const Vec2 q = pts[static_cast<size_t>(i - 1)];
-                cum[static_cast<size_t>(i)] = cum[static_cast<size_t>(i - 1)] + len(p - q);
-            }
-        }
-        length = cum.back();
-    }
-    Vec2 pointAtFraction(double frac) const {
-        if (pts.empty() || length <= 1e-9) return p0;
-        const double s = std::clamp(frac, 0.0, 1.0) * length;
-        if (s <= 0.0) return pts.front();
-        if (s >= length) return pts.back();
-        size_t lo = 0, hi = cum.size() - 1;
-        while (lo + 1 < hi) {
-            const size_t mid = (lo + hi) / 2;
-            if (cum[mid] <= s) lo = mid; else hi = mid;
-        }
-        const double span = cum[hi] - cum[lo];
-        const double a = span > 1e-12 ? (s - cum[lo]) / span : 0.0;
-        return lerp(pts[lo], pts[hi], a);
-    }
-    Vec2 tangentAt(double frac) const {
-        const double d = 0.005;
-        const Vec2 a = pointAtFraction(std::clamp(frac - d, 0.0, 1.0));
-        const Vec2 b = pointAtFraction(std::clamp(frac + d, 0.0, 1.0));
-        return norm(b - a);
-    }
-};
-
-struct CurveStats {
-    double lengthRatio = 1.0;
-    double maxDepth = 0.0;
-    double startAngleDeg = 0.0;
-    double arrivalAngleDeg = 0.0;
-    bool insideSafe = true;
-};
-inline CurveStats curveStats(const Bezier4& b, Vec2 p0, Vec2 p3, const RectD* safe = nullptr) {
-    CurveStats s;
-    const double L = std::max(1e-9, len(p3 - p0));
-    s.lengthRatio = b.length / L;
-    const Vec2 u = (p3 - p0) / L;
-    const Vec2 n{-u.y, u.x};
-    double depth = 0.0;
-    for (const auto& q : b.pts) {
-        depth = std::max(depth, std::fabs(dot(q - p0, n)));
-        if (safe && !safe->contains(q, 1e-4)) s.insideSafe = false;
-    }
-    s.maxDepth = depth / L;
-    const Vec2 t0 = b.tangentAt(0.0);
-    const Vec2 t1 = b.tangentAt(1.0);
-    s.startAngleDeg = std::acos(std::clamp(dot(t0, u), -1.0, 1.0)) * 180.0 / 3.14159265358979323846;
-    s.arrivalAngleDeg = std::acos(std::clamp(dot(t1, u), -1.0, 1.0)) * 180.0 / 3.14159265358979323846;
-    return s;
-}
-
-struct MovePlan {
-    MoveKind kind = MoveKind::Walk;
-    Vec2 p0{}, p1{}, p2{}, p3{};
-    Bezier4 curve;
-    double length = 0.0;
-    double cruise = 140.0;
-    double durationSec = 0.05;
-    int wallSide = 0;
-    bool usedCurveFallback = false;
-};
-
-inline MovePlan makeMovePlan(MoveKind kind, Vec2 p0, const CurveSample& cs, Vec2 p3,
-                             MoveRange tier, int wallSide = 0) {
-    MovePlan plan;
-    plan.kind = kind;
-    plan.p0 = p0; plan.p1 = cs.p1; plan.p2 = cs.p2; plan.p3 = p3;
-    plan.curve.p0 = p0; plan.curve.p1 = cs.p1; plan.curve.p2 = cs.p2; plan.curve.p3 = p3;
-    plan.curve.build(48);
-    plan.length = plan.curve.length;
-    plan.wallSide = wallSide;
-    plan.usedCurveFallback = cs.usedFallback;
-    switch (kind) {
-        case MoveKind::Walk: plan.cruise = walkCruiseSpeed(plan.length); break;
-        case MoveKind::Run: plan.cruise = runCruiseSpeed(plan.length, tier); break;
-        case MoveKind::Roll: plan.cruise = rollCruiseSpeed(plan.length, tier); break;
-        case MoveKind::Yarn: plan.cruise = runCruiseSpeed(plan.length, tier); break;
-        case MoveKind::PounceWiggle: plan.cruise = pounceCruiseSpeed(plan.length, tier); break;
-        case MoveKind::WallStretch: plan.cruise = wallCruiseSpeed(plan.length, tier); break;
-    }
-    plan.durationSec = (kind == MoveKind::Walk) ? walkLegDurationUpperSec(plan.length)
-                                                : moveLegDurationSec(plan.length, plan.cruise);
-    return plan;
-}
-
 enum class MovePhase {
     Idle, Outbound, YarnGrabWait, YarnHold, YarnFade, Dwell, WallAction,
     PounceWindup, PounceDash, TurnHome, Return, Settle
@@ -181,11 +68,6 @@ public:
 
     bool restingFrame(const cat::CatController::FrameOut& f) const {
         return std::strcmp(f.state, "idle") == 0 || std::strcmp(f.state, "sit") == 0;
-    }
-    static double wrapAngle(double a) {
-        while (a > 3.14159265358979323846) a -= 6.28318530717958647692;
-        while (a < -3.14159265358979323846) a += 6.28318530717958647692;
-        return a;
     }
 
     void begin(cat::CatController* ctrl, const MovePlan& p, Vec2 homeRoot, double catScale,
@@ -332,10 +214,10 @@ public:
                     elapsedOutMs = outWalkFrac * outDurMs;
                 } else {
                     elapsedOutMs += dtMs;
-                    const double u = std::clamp(elapsedOutMs / std::max(1.0, outDurMs), 0.0, 1.0);
-                    pointer = plan.curve.pointAtFraction(moveProgressFactor(u));
+                    bool arrived = false;
+                    pointer = curvePointAtTimeProgressMs(plan.curve, elapsedOutMs, outDurMs, &arrived);
                     if (kind == MoveKind::Roll) rollDrive(elapsedOutMs, outDurMs);
-                    done = (u >= 1.0);
+                    done = arrived;
                     if (done) { pointer = plan.p3; elapsedOutMs = outDurMs; }
                 }
                 if (done) {
@@ -348,13 +230,13 @@ public:
                 pointer = plan.p3;
                 const double away = prev.away;
                 const bool idleGait = std::strcmp(prev.state, "idle") == 0 || std::strcmp(prev.state, "sit") == 0;
-                if (away <= 34.0 * scale && idleGait) {
+                if (canGrabYarn(true, away, scale, idleGait, true)) {
                     const bool ok = ctrl->grab(24.65, 17.0 * scale * 0.9271838545667874);
                     if (ok) {
                         events |= ME_GrabYarn;
                         phase = MovePhase::YarnHold;
                         phaseAt = nowMs;
-                        holdUntilMs = nowMs + rng.range(kYarnHoldMinSec, kYarnHoldMaxSec) * 1000.0;
+                        holdUntilMs = nowMs + yarnHoldDurationMs(rng);
                     }
                 }
                 break;
@@ -366,7 +248,7 @@ public:
                     events |= ME_DropYarn;
                     phase = MovePhase::YarnFade;
                     phaseAt = nowMs;
-                    fadeUntilMs = nowMs + kYarnFadeSec * 1000.0;
+                    fadeUntilMs = nowMs + petcore::yarnFadeDurationMs();
                 }
                 break;
             }
@@ -432,7 +314,7 @@ public:
                 }
                 const double targetYaw = std::atan2(dx, dy / kCatDV);
                 double cur = prev.pose.root.yaw;
-                const double diff = wrapAngle(targetYaw - cur);
+                const double diff = petcore::wrapAngle(targetYaw - cur);
                 const double maxStep = 7.0 * dtSec;
                 if (std::fabs(diff) <= maxStep) cur = targetYaw;
                 else cur += (diff > 0.0 ? maxStep : -maxStep);
@@ -458,10 +340,10 @@ public:
                     retElapsedMs = retWalkFrac * retDurMs;
                 } else {
                     retElapsedMs += dtMs;
-                    const double u = std::clamp(retElapsedMs / std::max(1.0, retDurMs), 0.0, 1.0);
-                    pointer = retLine.pointAtFraction(moveProgressFactor(u));
+                    bool arrived = false;
+                    pointer = curvePointAtTimeProgressMs(retLine, retElapsedMs, retDurMs, &arrived);
                     if (retKind == ReturnKind::Roll) rollDrive(retElapsedMs, retDurMs);
-                    done = (u >= 1.0);
+                    done = arrived;
                 }
                 if (done) {
                     pointer = retTargetPtr;

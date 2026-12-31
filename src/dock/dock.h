@@ -7,45 +7,25 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include "../pet_core/types.h"
+#include "../pet_core/move.h"
 
 namespace cat {
 namespace dock {
 
-struct Vec2 {
-    double x = 0.0, y = 0.0;
-};
-inline Vec2 operator+(Vec2 a, Vec2 b) { return {a.x + b.x, a.y + b.y}; }
-inline Vec2 operator-(Vec2 a, Vec2 b) { return {a.x - b.x, a.y - b.y}; }
-inline Vec2 operator*(Vec2 a, double s) { return {a.x * s, a.y * s}; }
-inline Vec2 operator/(Vec2 a, double s) { return {a.x / s, a.y / s}; }
-inline double dot(Vec2 a, Vec2 b) { return a.x * b.x + a.y * b.y; }
-inline double len(Vec2 a) { return std::hypot(a.x, a.y); }
-inline Vec2 norm(Vec2 a) {
-    double l = len(a);
-    return l > 1e-9 ? Vec2{a.x / l, a.y / l} : Vec2{1.0, 0.0};
-}
-inline Vec2 lerp(Vec2 a, Vec2 b, double t) { return a + (b - a) * t; }
-
-struct RectD {
-    double l = 0.0, t = 0.0, r = 0.0, b = 0.0;
-    double w() const { return std::max(0.0, r - l); }
-    double h() const { return std::max(0.0, b - t); }
-    double cx() const { return 0.5 * (l + r); }
-    double cy() const { return 0.5 * (t + b); }
-    bool contains(Vec2 p, double eps = 1e-6) const {
-        return p.x >= l - eps && p.x <= r + eps && p.y >= t - eps && p.y <= b + eps;
-    }
-    bool valid() const { return r >= l && b >= t; }
-    RectD inset(double m) const { return {l + m, t + m, r - m, b - m}; }
-    RectD expand(double mx, double my) const { return {l - mx, t - my, r + mx, b + my}; }
-    Vec2 clamp(Vec2 p) const {
-        return {std::clamp(p.x, std::min(l, r), std::max(l, r)),
-                std::clamp(p.y, std::min(t, b), std::max(t, b))};
-    }
-};
-inline RectD intersectRect(const RectD& a, const RectD& b) {
-    return {std::max(a.l, b.l), std::max(a.t, b.t), std::min(a.r, b.r), std::min(a.b, b.b)};
-}
+// 共享纯逻辑类型（pet_core）在 dock 命名空间内保持原有名字。
+using petcore::Vec2;
+using petcore::RectD;
+using petcore::dot;
+using petcore::len;
+using petcore::norm;
+using petcore::lerp;
+using petcore::intersectRect;
+using petcore::kCatReach;
+using petcore::kCatDV;
+using petcore::kDockYawDefault;
+using petcore::noseOffset;
+using petcore::nosePoint;
 
 struct SpriteMetrics {
     double dipSize = 240.0;
@@ -59,15 +39,7 @@ inline SpriteMetrics metricsForSize(int sizeVal) {
     return {300.0, 150.0, 190.0, 300.0};
 }
 
-// 与 CatController 相同的鼻尖/指针偏移模型（world reach = REACH_Z + 1.8 = 41.8；屏幕 y 压缩 DV = 0.37460659）。
-inline constexpr double kCatReach = 41.8;
-inline constexpr double kCatDV = 0.3746065934159120;
-inline constexpr double kDockYawDefault = -0.7853981633974483; // -45°（上游初始朝向）
-
-inline Vec2 noseOffset(double yaw, double scale) {
-    return {kCatReach * scale * std::sin(yaw), kCatReach * scale * kCatDV * std::cos(yaw)};
-}
-inline Vec2 nosePoint(Vec2 root, double yaw, double scale) { return root + noseOffset(yaw, scale); }
+// 与 CatController 相同的鼻尖/指针偏移模型（kCatReach/kCatDV/noseOffset 来自 pet_core/move.h）。
 
 // 工作区（当前显示器 DIP，左上为显示器原点）
 inline RectD workAreaDip(const RECT& work, const RECT& mon, double dpiScale) {

@@ -33,11 +33,6 @@ inline void appendDockTimeoutLog(double nowMs) {
         CloseHandle(h);
     }
 }
-inline double wrapPi(double a) {
-    while (a > 3.14159265358979323846) a -= 6.28318530717958647692;
-    while (a < -3.14159265358979323846) a += 6.28318530717958647692;
-    return a;
-}
 inline bool isRestState(const char* s) { return s && (std::strcmp(s, "idle") == 0 || std::strcmp(s, "sit") == 0); }
 inline bool isSleepState(const char* s) { return s && (std::strcmp(s, "lieDown") == 0 || std::strcmp(s, "sleep") == 0); }
 inline bool isWakeState(const char* s) { return s && std::strcmp(s, "wake") == 0; }
@@ -604,14 +599,15 @@ inline void DockExtension::handleCatClick(App& app, double now) {
     auto* c = app.ctrl.get();
     if (!c) return;
     const char* st = hasFrame ? frame.state : "idle";
-    if (phase == PetPhase::Waking) return;
-    if (phase == PetPhase::Sleep || (phase == PetPhase::Idle && isSleepState(st))) {
+    const bool sleepingOrLieDown = (phase == PetPhase::Sleep) || (phase == PetPhase::Idle && isSleepState(st));
+    const ClickDecision decision = decideCatClick(sleepingOrLieDown, phase == PetPhase::Waking,
+                                                  phase == PetPhase::Busy, move.active,
+                                                  rightSpawned || rightDown, leftDragging);
+    if (decision == ClickDecision::Wake) {
         startWake(app, false, now);
         return;
     }
-    if (phase == PetPhase::Busy) return;
-    if (move.active) return;
-    if (rightSpawned || rightDown || leftDragging) return;
+    if (decision != ClickDecision::RandomOnce) return;
     if (phase == PetPhase::OneShot) {
         c->drop();
         c->trigger(cat::ClipId::Idle);
@@ -624,8 +620,7 @@ inline void DockExtension::handleCatClick(App& app, double now) {
             c->trigger(cat::ClipId::Idle);
         }
     }
-    int id = rng.pick(kBusyPoolSize);
-    if (kBusyPoolSize > 1 && id == lastClickRandom) id = (id + 1) % kBusyPoolSize;
+    const int id = pickClickRandom(rng, kBusyPoolSize, lastClickRandom);
     startOneShotAction(app, id, now);
 }
 
@@ -700,7 +695,7 @@ inline void DockExtension::startRightYarn(App& app, double now) {
     rightSpawned = true;
     rightGrabbed = false;
     rightProxyArrived = false;
-    proxy = currentNose(app);
+    proxyChaser.reset(currentNose(app));
     // 立即把球固定到按下点（beginAt 已设中心；再夹紧一次保证不出工作区）
     app.yarn.x = p.x;
     app.yarn.z = (p.y + app.yarn.r * cat::YarnBall::CE) / cat::YarnBall::SE;
@@ -1294,20 +1289,11 @@ inline void DockExtension::beforeUpdate(App& app, double now, double dtSec) {
                     app.yarn.carry(b.x, z, dtSec);
                 }
                 const Vec2 ball{app.yarn.x, app.yarn.z * cat::YarnBall::SE - app.yarn.r * cat::YarnBall::CE};
-                const Vec2 d = ball - proxy;
-                const double dl = len(d);
-                const double step = yarnChaseSpeedDipPerSec(scale) * dtSec;
-                if (dl > 1e-9) {
-                    if (dl <= step) proxy = ball;
-                    else proxy = proxy + d * (step / dl);
-                }
-                rightProxyArrived = (len(ball - proxy) <= 0.05);
+                rightProxyArrived = proxyChaser.step(ball, scale, dtSec);
             }
-            Vec2 last{hasFrame ? frame.hotX : proxy.x, hasFrame ? frame.hotY : proxy.y};
-            Vec2 d = proxy - last;
-            const double dl = len(d);
-            if (dl > 145.0) proxy = last + d * (145.0 / dl);
-            c->pointerMove(proxy.x, proxy.y, now);
+            Vec2 last{hasFrame ? frame.hotX : proxyChaser.proxy.x, hasFrame ? frame.hotY : proxyChaser.proxy.y};
+            proxyChaser.capStepFrom(last, petcore::kYarnProxyMaxStep);
+            c->pointerMove(proxyChaser.proxy.x, proxyChaser.proxy.y, now);
             pointerSet = true;
         }
     } else if (leftDragging && phase != PetPhase::Sleep) {
@@ -1447,9 +1433,9 @@ inline void DockExtension::afterUpdate(App& app, const cat::CatController::Frame
     if (rightSpawned && !rightGrabbed && rightProxyArrived) {
         const double scale = app.sizeVal / 100.0;
         const Vec2 ball{app.yarn.x, app.yarn.z * cat::YarnBall::SE - app.yarn.r * cat::YarnBall::CE};
-        const bool proxyAtBall = len(proxy - ball) <= 0.05;
+        const bool proxyAtBall = len(proxyChaser.proxy - ball) <= petcore::kYarnArriveEps;
         const bool idleGait = isRestState(p.state);
-        if (proxyAtBall && p.away <= 34.0 * scale && idleGait) {
+        if (canGrabYarn(proxyAtBall, p.away, scale, idleGait, true)) {
             if (c->grab(24.65, 17.0 * scale * 0.9271838545667874)) {
                 rightGrabbed = true;
                 app.yarnGrabbed = true;

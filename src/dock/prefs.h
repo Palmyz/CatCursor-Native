@@ -10,36 +10,22 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include "../pet_core/policy.h"
 
 namespace cat {
 namespace dock {
 
 enum class AppMode : int { Dock = 0, Follow = 1 };
-enum class MoveRange : int { Small = 0, Medium = 1, Large = 2, Fullscreen = 3 };
 
 inline const char* appModeKey(AppMode m) { return m == AppMode::Follow ? "follow" : "dock"; }
 inline AppMode parseAppMode(const std::string& v) { return v == "follow" ? AppMode::Follow : AppMode::Dock; }
-inline const char* moveRangeKey(MoveRange r) {
-    switch (r) {
-        case MoveRange::Small: return "small";
-        case MoveRange::Large: return "large";
-        case MoveRange::Fullscreen: return "fullscreen";
-        default: return "medium";
-    }
-}
-inline MoveRange parseMoveRange(const std::string& v) {
-    if (v == "small") return MoveRange::Small;
-    if (v == "large") return MoveRange::Large;
-    if (v == "fullscreen") return MoveRange::Fullscreen;
-    return MoveRange::Medium;
-}
-inline int moveRangeIndex(MoveRange r) { return static_cast<int>(r); }
-inline MoveRange moveRangeFromIndex(int i) {
-    if (i <= 0) return MoveRange::Small;
-    if (i == 2) return MoveRange::Large;
-    if (i >= 3) return MoveRange::Fullscreen;
-    return MoveRange::Medium;
-}
+
+// 枚举/默认常量/范围档位序列化复用 pet_core/policy.h；dock_prefs.txt key 与格式保持不变。
+using petcore::MoveRange;
+using petcore::moveRangeKey;
+using petcore::parseMoveRange;
+using petcore::moveRangeIndex;
+using petcore::moveRangeFromIndex;
 
 inline std::string trimAscii(const std::string& s) {
     size_t a = 0, b = s.size();
@@ -68,23 +54,23 @@ inline std::string prefsUtf8FromWide(const std::wstring& w) {
 struct DockPrefs {
     int version = 1;
     AppMode mode = AppMode::Dock;
-    bool sleepAutoWake = true;
+    bool sleepAutoWake = petcore::kDefaultSleepAutoWake;
     MoveRange busyMoveRange = MoveRange::Medium;
     // 内部默认（不进菜单，可在测试/调试时手工改文件）
-    double sleepAfterSec = 60.0;
-    double sleepWakeMinSec = 60.0;
-    double sleepWakeMaxSec = 600.0;
-    double busyGapSec = 3.0;
-    double busyOrientSec = 0.6;
+    double sleepAfterSec = petcore::kDefaultSleepAfterSec;
+    double sleepWakeMinSec = petcore::kDefaultSleepWakeMinSec;
+    double sleepWakeMaxSec = petcore::kDefaultSleepWakeMaxSec;
+    double busyGapSec = petcore::kDefaultBusyGapSec;
+    double busyOrientSec = petcore::kDefaultBusyOrientSec;
     // 停靠点（工作区归一化坐标 [0,1]；默认右下角）
     bool hasDock = false;
     std::wstring dockMonitor;
     double dockX = 1.0;
     double dockY = 1.0;
     // 状态源开关
-    bool opencodeEnabled = true;
-    bool qoderEnabled = true;
-    bool dshEnabled = true;
+    bool opencodeEnabled = petcore::kDefaultSourceEnabled;
+    bool qoderEnabled = petcore::kDefaultSourceEnabled;
+    bool dshEnabled = petcore::kDefaultSourceEnabled;
     // 仅测试/调试用：强制不启动后台轮询线程
     bool disablePollers = false;
 
@@ -118,11 +104,11 @@ struct DockPrefs {
             else if (k == "mode") { p.mode = parseAppMode(v); sawKey = true; }
             else if (k == "sleepAutoWake") { p.sleepAutoWake = (asInt(1) != 0); sawKey = true; }
             else if (k == "busyMoveRange") { p.busyMoveRange = parseMoveRange(v); sawKey = true; }
-            else if (k == "sleepAfterSec") { p.sleepAfterSec = std::clamp(asDouble(60.0), 0.05, 86400.0); sawKey = true; }
-            else if (k == "sleepWakeMinSec") { p.sleepWakeMinSec = std::max(0.01, asDouble(60.0)); sawKey = true; }
-            else if (k == "sleepWakeMaxSec") { p.sleepWakeMaxSec = std::max(0.01, asDouble(600.0)); sawKey = true; }
-            else if (k == "busyGapSec") { p.busyGapSec = std::clamp(asDouble(3.0), 0.0, 3600.0); sawKey = true; }
-            else if (k == "busyOrientSec") { p.busyOrientSec = std::clamp(asDouble(0.6), 0.0, 60.0); sawKey = true; }
+            else if (k == "sleepAfterSec") { p.sleepAfterSec = std::clamp(asDouble(petcore::kDefaultSleepAfterSec), petcore::kSleepAfterMinSec, petcore::kSleepAfterMaxSec); sawKey = true; }
+            else if (k == "sleepWakeMinSec") { p.sleepWakeMinSec = std::max(petcore::kSleepWakeMinFloorSec, asDouble(petcore::kDefaultSleepWakeMinSec)); sawKey = true; }
+            else if (k == "sleepWakeMaxSec") { p.sleepWakeMaxSec = std::max(petcore::kSleepWakeMinFloorSec, asDouble(petcore::kDefaultSleepWakeMaxSec)); sawKey = true; }
+            else if (k == "busyGapSec") { p.busyGapSec = std::clamp(asDouble(petcore::kDefaultBusyGapSec), petcore::kBusyGapMinSec, petcore::kBusyGapMaxSec); sawKey = true; }
+            else if (k == "busyOrientSec") { p.busyOrientSec = std::clamp(asDouble(petcore::kDefaultBusyOrientSec), petcore::kBusyOrientMinSec, petcore::kBusyOrientMaxSec); sawKey = true; }
             else if (k == "hasDock") { p.hasDock = (asInt(0) != 0); sawKey = true; }
             else if (k == "dockMonitor") { p.dockMonitor = prefsWideFromUtf8(v); sawKey = true; }
             else if (k == "dockX") { p.dockX = asDouble(1.0); sawKey = true; }

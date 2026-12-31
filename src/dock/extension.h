@@ -68,7 +68,7 @@ struct DockExtension {
     bool busyExitPending = false;
     bool rawBusyPrev = false;
     double busyFalseSince = 0.0;
-    double busyGraceSec = 3.0;
+    double busyGraceSec = petcore::kDefaultBusyGraceSec;
     // oneshot (cat click random)
     int oneShotId = -1;
     int oneShotClip = -1;
@@ -90,7 +90,7 @@ struct DockExtension {
     bool rightDownOnCat = false;
     double rightDownAt = 0.0;
     POINT rightDownScr{};
-    Vec2 proxy{};
+    YarnProxyChaser proxyChaser;
     // left button / drag
     bool leftDown = false;
     bool leftOnCat = false;
